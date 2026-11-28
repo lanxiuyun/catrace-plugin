@@ -1,0 +1,20 @@
+{
+  "id": "device-battery",
+  "name": "设备电量",
+  "version": "26.11.28.1",
+  "description": "蓝牙耳机、键盘等外设电量过低时弹出提醒，充电回升后自动复位",
+  "uiFramework": "react",
+  "settings": "settings.mjs",
+  "events": [
+    "device-battery",
+    "kind:device-battery",
+    "device-battery.low"
+  ],
+  "icon": "icon.svg",
+  "enabledByDefault": false,
+  "sidecar": {
+    "command": "node",
+    "args": ["runtime/main.mjs"],
+    "cwd": "."
+  }
+}
