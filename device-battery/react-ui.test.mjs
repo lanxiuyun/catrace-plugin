@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 // Source-backed settings tests only: no DOM, browser, server, network or installed runtime.
-function harness(pluginOverrides = {}) {
+function harness(pluginOverrides = {}, file = './settings.mjs') {
   const stored = { value: {} }
   const sidecarCalls = []
   const plugin = {
@@ -28,6 +28,9 @@ function harness(pluginOverrides = {}) {
               { id: '{fa86387d-9ac9-5a27-9abf-fa3ef8522637}', name: '雷柏无线鼠标', battery: 13, charging: true, status: 'OK' },
             ],
           }
+        }
+        if (method === 'status') {
+          return { ok: true, devices: [{ id: 'C407F117E5A5', name: 'RK-100-5.0', battery: 61, status: 'OK' }], lastPollAt: Date.now() }
         }
         return { ok: true }
       },
@@ -77,13 +80,15 @@ function harness(pluginOverrides = {}) {
       getElementById: () => null,
       createElement: () => ({ id: '' }),
       head: { appendChild() {} },
+      querySelectorAll: () => [],
     },
     window: { addEventListener() {}, removeEventListener() {} },
   }
-  const source = readFileSync(new URL('./settings.mjs', import.meta.url), 'utf8')
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8')
   assert.doesNotMatch(source, /__CATRACE_VUE__|__CATRACE_NAIVE__|__CATRACE_RADIX__|\$forceUpdate|\$nextTick|\$emit|\bimport\s/)
   const code = source.replace('export default function ', 'function ').replace(/^export \{[^\n]+\}\s*$/gm, '')
-  runInNewContext(`${code}\nglobalThis.testing = { Component: DeviceBatterySettings }`, context)
+  const exported = file === './ui.mjs' ? 'DeviceBatteryCard' : 'DeviceBatterySettings'
+  runInNewContext(`${code}\nglobalThis.testing = { Component: ${exported} }`, context)
   function render(next = props) {
     props = next
     for (let iteration = 0; iteration < 30; iteration++) {
@@ -98,7 +103,7 @@ function harness(pluginOverrides = {}) {
   return {
     render, context, timers, sidecarCalls, stored,
     get tree() { return render() },
-    async flush() { for (let i = 0; i < 30; i++) await Promise.resolve(); return render() },
+    async flush() { for (let i = 0; i < 200; i++) await Promise.resolve(); return render() },
     async tick(delay) { const callbacks = [...timers].filter(([, timer]) => timer.delay === delay); for (const [id, timer] of callbacks) { timers.delete(id); await timer.callback() }; return this.flush() },
     unmount() { for (const slot of slots) slot?.cleanup?.() },
   }
@@ -127,7 +132,7 @@ test('manifest: react entry, whitelist events, node sidecar, disabled by default
   const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'))
   assert.equal(manifest.id, 'device-battery')
   assert.equal(manifest.uiFramework, 'react')
-  assert.equal(manifest.version, '26.11.28.1')
+  assert.equal(manifest.version, '26.11.29.11')
   assert.equal(manifest.sidecar.command, 'node')
   assert.deepEqual(manifest.sidecar.args, ['runtime/main.mjs'])
   assert.equal(manifest.enabledByDefault, false)
@@ -139,7 +144,7 @@ test('manifest: react entry, whitelist events, node sidecar, disabled by default
 test('settings renders threshold sliders, interval and device section', async () => {
   const h = harness()
   try {
-    const tree = await h.flush()
+    const tree = await h.flush(); await h.flush()
     for (const title of ['提醒阈值', '检测频率', '设备']) {
       find(tree, node => node.type === 'SettingsCard' && node.props.title === title)
     }
@@ -154,7 +159,7 @@ test('settings renders threshold sliders, interval and device section', async ()
 test('moving the low slider clamps critical below it and persists both', async () => {
   const h = harness()
   try {
-    await h.flush()
+    await h.flush(); await h.flush()
     const lowSlider = find(h.tree, node => node.type === 'HeroSliderRoot' && node.props['aria-label'] === '低电量阈值')
     lowSlider.props.onChange(25)
     await h.tick(200)
@@ -171,43 +176,114 @@ test('moving the low slider clamps critical below it and persists both', async (
 test('立即检测 lists battery devices via sidecar RPC', async () => {
   const h = harness()
   try {
-    await h.flush()
+    await h.flush(); await h.flush()
     click(h.tree, '立即检测')
-    await h.flush()
+    await h.flush(); await h.flush()
     assert.ok(h.sidecarCalls.some(call => call.method === 'query'))
-    const chips = nodes(h.tree).filter(node => String(node.props?.className || '').includes('db-chip'))
-    // chip 带 title 提示文案，text() 会一并算入，按包含断言。
-    assert.deepEqual(
-      chips.map(node => text(node)),
-      [
-        '点击静音这台设备Hack70-1 84%',
-        '点击静音这台设备RK-100-5.0 12%',
-        '点击静音这台设备荣耀耳机 55%',
-        '充电中，暂不提醒雷柏无线鼠标 13% · 充电中',
-      ],
-    )
-    const low = chips.find(node => text(node).includes('RK-100'))
-    assert.ok(String(low.props.className).includes('is-low'), '12% is between critical(10) and threshold(20) → low class')
-    const charging = chips.find(node => text(node).includes('雷柏'))
-    assert.equal(String(charging.props.className).includes('is-low'), false, 'charging devices are not colored by level')
+    const rows = nodes(h.tree).filter(node => String(node.props?.className || '').includes('dev-row'))
+    assert.equal(rows.length, 4)
+    const lowPct = nodes(h.tree).find(n => String(n.props?.className || '').includes('dev-pct') && text(n).includes('12%'))
+    assert.ok(String(lowPct.props.className).includes('is-low'), '12% is between critical(10) and threshold(20) → low class')
+    const chargingPct = nodes(h.tree).find(n => String(n.props?.className || '').includes('dev-pct') && text(n).includes('充电中'))
+    assert.equal(String(chargingPct.props.className).includes('is-low'), false, 'charging devices are not colored by level')
+    const kindChips = nodes(h.tree).filter(n => String(n.props?.className || '').includes('dev-kind'))
+    assert.equal(kindChips.length, 4, 'each device has a kind selector')
+    assert.ok(kindChips.every(n => String(n.props?.['aria-label'] || '').includes('自动')), 'kind selector resolves via name by default')
+    assert.ok(kindChips.every(n => nodes(n).some(x => String(x.type).endsWith('svg'))), 'kind selector shows the resolved icon')
+  } finally { h.unmount() }
+})
+
+function cardHarness(props) {
+  const closes = []
+  const h = harness({}, './ui.mjs')
+  const tree = h.render(props)
+  return { h, tree, closes, props }
+}
+
+test('card shows device icon, battery glyph and percent for a low battery mouse', () => {
+  const props = { event: { id: 'e1', title: '雷柏无线鼠标 电量不足 13%', body: '电量偏低，记得充电', payload: { deviceId: 'd1', deviceName: '雷柏无线鼠标', kind: 'mouse', battery: 13, bucket: 'low' } }, isHovered: false, onClose: () => closes.push(1) }
+  const { h, tree, closes } = cardHarness(props)
+  const nodesAll = nodes(tree)
+  assert.ok(nodesAll.some(n => String(n.type).endsWith('svg')), 'has an inline svg icon')
+  // 电池图形的填充块：宽度随电量（svg 坐标 1.1..12），颜色走严重度 token
+  const fill = nodesAll.find(n => String(n.props?.className || '').includes('batt-fill'))
+  assert.ok(fill, 'battery glyph fill exists')
+  assert.equal(String(fill.props.width), '1.56', 'fill width = 13% of the 12-unit inner battery')
+    assert.equal(fill.props.fill, 'currentColor', 'glyph fill inherits color from the severity-tinted .batt wrapper')
+  const battWrap = nodesAll.find(n => String(n.props?.className || '').includes('batt '))
+  assert.ok(String(battWrap.props.className).includes('is-low'), 'low bucket tints the battery wrapper')
+  const pct = nodesAll.find(n => String(n.props?.className || '').includes('batt-pct'))
+  assert.ok(text(pct).includes('13%'))
+  const name = find(tree, n => String(n.props?.className || '').includes('device-name'))
+  assert.ok(text(name).includes('雷柏无线鼠标'), 'device name shown')
+  const closeBtn = find(tree, n => n.props?.['aria-label'] === '关闭通知')
+  closeBtn.props.onClick({ stopPropagation() {} })
+  assert.ok(closes.length, 'close button calls onClose')
+  h.unmount()
+})
+
+test('countdown bar on auto-dismiss cards, none on sticky; no body text', () => {
+  const auto = cardHarness({ event: { title: 'x', sticky: false, payload: { deviceId: 'd', deviceName: '耳机', kind: 'headset', battery: 15, bucket: 'low' } }, isHovered: false, onClose() {} })
+  const bar = nodes(auto.tree).find(n => String(n.props?.className || '').includes('bar '))
+  assert.ok(bar && String(bar.props.className).includes('is-low'), 'auto-dismiss card has a bucket-colored countdown bar')
+  auto.h.unmount()
+  const sticky = cardHarness({ event: { title: 'x', sticky: true, payload: { deviceId: 'd', deviceName: '耳机', kind: 'headset', battery: 8, bucket: 'critical' } }, isHovered: false, onClose() {} })
+  assert.ok(!nodes(sticky.tree).some(n => String(n.props?.className || '').includes('bar')), 'sticky card has no countdown bar')
+  const batt = nodes(sticky.tree).find(n => String(n.props?.className || '').includes('batt '))
+  assert.ok(String(batt.props.className).includes('is-critical'))
+  const glyphFill = nodes(sticky.tree).find(n => String(n.props?.className || '').includes('batt-fill'))
+  assert.equal(glyphFill.props.fill, 'currentColor', 'glyph fill inherits severity color from .batt wrapper')
+  assert.ok(!nodes(sticky.tree).some(n => String(n.props?.className || '').includes('msg')), 'body text removed')
+  sticky.h.unmount()
+  const charging = cardHarness({ event: { title: 'x', payload: { deviceId: 'd', deviceName: '耳机', kind: 'headset', battery: 40, bucket: 'low', charging: true } }, isHovered: false, onClose() {} })
+  assert.ok(text(charging.tree).includes('充电中'))
+  charging.h.unmount()
+})
+
+test('settings auto-fills the device list from cached status on open', async () => {
+  const h = harness()
+  try {
+    await h.flush(); await h.flush()
+    // 打开即有列表（来自 sidecar 缓存），不需要手点「立即检测」
+    const chips = nodes(h.tree).filter(node => String(node.props?.className || '').includes('dev-name'))
+    assert.ok(chips.some(node => text(node).includes('RK-100-5.0')), 'cached device shows on open')
+    assert.ok(h.sidecarCalls.some(call => call.method === 'status'), 'opens with a status call, not a full query')
+    assert.ok(!h.sidecarCalls.some(call => call.method === 'query'), 'fresh data skips the 15s query')
+    assert.ok(text(h.tree).includes('上次检测'), 'shows last poll time')
   } finally { h.unmount() }
 })
 
 test('clicking a device chip mutes it and persists mutedDevices', async () => {
   const h = harness()
   try {
-    await h.flush()
+    await h.flush(); await h.flush()
     click(h.tree, '立即检测')
-    await h.flush()
-    const chip = nodes(h.tree).find(node => String(node.props?.className || '').includes('db-chip') && text(node).includes('RK-100'))
-    chip.props.onClick()
-    await h.flush()
+    await h.flush(); await h.flush()
+    const muteBtn = nodes(h.tree).find(node => node.type === 'button' && node.props.title === '点击静音这台设备' && text(node).includes('RK-100'))
+    assert.ok(muteBtn, 'mute button found')
+    muteBtn.props.onClick()
+    await h.flush(); await h.flush()
     // vm realm 里的数组原型与外层不同，展开一层再比较。
     assert.deepEqual([...h.stored.value.mutedDevices], ['C407F117E5A5'])
-    const muted = nodes(h.tree).find(node => String(node.props?.className || '').includes('is-muted'))
-    assert.ok(text(muted).includes('RK-100'))
-    muted.props.onClick() // unmute again
-    await h.flush()
+    const mutedRow = nodes(h.tree).find(node => String(node.props?.className || '').includes('dev-row') && String(node.props?.className || '').includes('is-muted'))
+    assert.ok(mutedRow && text(mutedRow).includes('RK-100'))
+    const unmuteBtn = nodes(mutedRow).find(node => node.type === 'button' && node.props.title === '点击恢复提醒')
+    unmuteBtn.props.onClick() // unmute again
+    await h.flush(); await h.flush()
     assert.deepEqual([...h.stored.value.mutedDevices], [])
+    // 图标类型循环：自动 → 鼠标 → 键盘 → … → 自动
+    const kindBtn = nodes(h.tree).find(node => String(node.props?.className || '').includes('dev-kind') && text(node).includes('RK-100') === false && node.type === 'button' && node.props.title?.includes('图标类型'))
+    const kindForRk = nodes(h.tree).filter(node => String(node.props?.className || '').includes('dev-kind'))[1]
+    assert.ok(kindForRk && String(kindForRk.props?.['aria-label'] || '').includes('自动'), 'RK-100 kind starts at 自动')
+    kindForRk.props.onClick()
+    await h.flush(); await h.flush()
+    assert.equal(h.stored.value.deviceKinds.C407F117E5A5, 'mouse', 'first cycle step is mouse')
+    // 循环 5 步后回到自动
+    for (let i = 0; i < 5; i++) {
+      const k = nodes(h.tree).filter(node => String(node.props?.className || '').includes('dev-kind'))[1]
+      k.props.onClick()
+      await h.flush(); await h.flush()
+    }
+    assert.deepEqual([...Object.keys(h.stored.value.deviceKinds)], [])
   } finally { h.unmount() }
 })

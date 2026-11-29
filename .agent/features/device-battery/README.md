@@ -42,6 +42,24 @@
 - 蓝牙：按实例 ID 里**最后一段 12 位十六进制**分组（真 MAC 或容器哈希）；同名设备（左右耳）加末 4 位后缀：`Hack70-1 (0955)`。
 - 雷柏：id = 容器 GUID（换配对会变，静音列表随之失效，可接受）；名字按同容器有无鼠标/键盘普通集合推断：`雷柏无线鼠标`。
 - 判「没在用」vs「不支持」：无电池设备（音箱等）不出现在列表里；提醒闩（每设备每档位一次、回升 threshold+5% 复位、充电中跳过）保证不刷屏。
+- **严重电量卡 sticky=true**（红色常驻，需手动关闭）。宿主 sticky 合同要求 dismiss 后不再重发同一张——提醒闩天然满足：关掉后同一档位不会再 publish，回升复位后才可能再弹。
+- **充电收卡链路**（宿主 sidecar 协议原生支持，`plugin_sidecar.rs`）：publish 带 `requestId` → 宿主回 `result.eventId` → sidecar 把 `deviceId -> [{eventId, bucket}]` 存进 `runtime/state.json`；轮询发现设备 `charging=true` 就对每个 eventId 发 `op:"resolve"`（宿主校验事件归属，只关自己的卡；对已关闭的卡是静默 no-op），同时复位该设备提醒闩。宿主在用户手动关卡后回 `op:"resolved"` 回执，sidecar 借此清掉对应追踪。
+- **加速复查**：有卡挂着时 `schedulePoll` 用 `FAST_POLL_MS`（45s），并把 `cards` 的 key 列表作为 `-Only` 传给探针做**定向快查**（跳过无关 BT 节点 + 只查雷柏通道）；编译产物缓存在 `runtime/cache/RapooQuery.dll`（`.gitignore` 已覆盖，cs 比 dll 新自动重编译），单次定向查询 ~0.7s（全量 15-20s）。卡清空（收卡/用户关闭）回到用户配置的间隔。
+- **常驻充电监视器（watch-charging.ps1）**：卡片上屏（publish 拿到 eventId）后按 deviceId 拉起，2 秒/次直查充电状态——雷柏侧保持通道句柄打开 + binding 发现一次后循环 QueryOnce；蓝牙侧轮询 DEVPROPKEY，电量回升 ≥3 视为充电。发现 charging=true → `onChargingDetected`（收卡+复位闩+停监视器）。watcher 30 分钟自熄；stdout JSON 行协议 `{"type":"charging-status",...}`，fatal 行上报原因。C# 共享代码抽在 `runtime/rapoo-query.cs`（两个 PS 脚本都读它）。**未验证点：鼠标插线充电后 dongle 是否仍应答**——若插线后 RF 断开导致查询无应答，卡不会自动消失，需再加「有线模式 USB 出现即收卡」的兜底。
+
+## 自定义提醒卡（ui.mjs，2026-11-29）
+
+- 卡片 = **单行极简**（用户定稿）：设备类型图标（Lucide 风格内联 SVG）+ 设备名 + **电池图形**（外壳/电极/随电量伸缩的填充块，填充色 currentColor 继承 .batt 的严重度配色：low=warning、critical=error，正常=中性文字色）+ 百分比；倒计时条（非 sticky 卡才有，`--toast-auto-hide-ms` 驱动、hover 暂停；sticky 常驻卡无条）；无正文文案。长条形电量轨道已废弃（用户点名「太长没用」）。`--ct-*` token 适配深浅色，类名 `db-card` 前缀。
+- **apple-design 打磨（26.11.29.8）**：层级=名字 700/-0.01em、百分比 0.9375rem/700 tabular；电量条挂载充入动画（scaleX 0→1，cubic-bezier(0.32,0.72,0,1)，compositor-only）与宽度更新过渡 450ms；关闭按钮 :active scale(0.94)（pointer-down 反馈）；倒计时条按桶位着色；`prefers-reduced-motion` 下全部动画换成静态/淡态。
+- 图标 = **官方 Lucide 路径**（ISC 许可，lucide-icons/lucide，strokeWidth 2），用户点名「用图标库的图标」，不再手画。设置页与卡片两处 blob 各自持有同款，改动要同步。
+- **「键盘」类目提示需要真 HID 证据**：TWS 耳机（Hack70）的 BLE Appearance 会谎报 0x03C1 键盘，GATT 里也有 1812 服务壳但**没有 HID\ 功能子集合**。判定规则：CoD/Appearance 报键盘 → 仅当设备存在 `HID\{00001812|00001112...}_...<MAC>&COL` 功能实例才给键盘，否则回退蓝牙兜底图标（RK-100 真键盘有 COL01-04 ✓，Hack70 无 ✗，实测分流正确）。注意 HID\ 实例被 BT 入口过滤器排除，要在 `Get-BluetoothDevices` 里单独枚举后置扫描。
+- **图标三层解析**（优先级从高到低）：① 设置页手动指定（`config.deviceKinds[deviceId]`，点击设备旁的「图标」chip 循环切换，切回「自动」即删除覆盖）→ ② 系统类目提示 `device.kind`（PS 端 `Convert-BtKind`：经典蓝牙读 `DEVPKEY_Bluetooth_ClassOfDevice`、BLE 读注册表 `LEAppearance`，按蓝牙 SIG 主/次类映射）→ ③ 名字关键词（`deviceKindOf`）→ 兜底蓝牙图标。
+- **山寨设备会谎报类目**：Hack70 耳机的 LEAppearance 报 0x03C1（键盘）、荣耀耳机 CoD 也不可靠——所以系统提示只是中间层，手动覆盖是最终裁决，且提示错误只影响图标不影响数据。
+- `ui.mjs` 的 ensureStyles 必须在组件渲染时调用（漏了就裸奔：SVG 按自然尺寸渲染成巨图）；svg 根节点带显式 width/height 双保险。
+- payload 字段：`deviceId`、`deviceName`、`kind`、`battery`、`bucket`、`charging`、`preview`（test 卡）。
+- manifest 需 `"main": "ui.mjs"`；Card 导出 default/Card，props `event/isHovered`，关闭走 `onClose()`。
+- 设置页设备列表用**行式布局**（dev-list/dev-row/dev-main/dev-kind，来自用户对流式 chip 的差评）：左设备名+电量（点=静音），右侧**图标按钮**直接显示卡片会用的图标（手动指定时实线蓝框强调；「自动」态显示解析结果），点=循环切换，落 `config.deviceKinds`。
+- 测试 harness 两个坑：① effect 里的异步链（mount 的 config→status→setDevices）要**下一轮 flush 的 render 才体现**——flush 用 200 轮排空且测试里 flush 双份；② vm realm 的数组断言要展开一层。UI 断言别用 `text()` 匹配带 title 属性的节点（title 会混进文案）。
 
 ## 已知边界
 
@@ -49,5 +67,12 @@
 - 鼠标休眠时 dongle 可能查不到应答（vt9 同样处理为「等待设备回复」），该轮无读数，不误报。
 - 闩状态存 `runtime/state.json`（已 gitignore）；进程重启后同一低档位会再提醒一次。
 - sidecar 超时 90s；非 Windows 平台 `query` 返回 `unsupported`，不建定时器。
-- 其它品牌 2.4G（罗技 HID++、Razer 等）一期不做；二期候选。
+- 其它品牌 2.4G（Razer、ATK 等）二期从 BatteryHub 继续移植。
+
+## 驱动框架（2026-11-29 起）
+
+- `runtime/rapoo-query.cs` = 共享核心（HID 枚举原语 + `EnumerateAllCollections` 通用枚举 + 雷柏驱动）；`drivers-logitech.cs`、`drivers-hidbatt.cs` 各自是一个静态 `Collect()` 返回设备列表。query-battery.ps1 用 `Add-CachedCSharp`（cs 比 dll 新自动重编译）逐个加载后合并结果，`-Only` 过滤对所有驱动生效。
+- **罗技 HID++**（drivers-logitech.cs，移植自 BatteryHub `src/drivers/logitech.rs`，GPL-3.0 → AGPL-3.0，协议事实源自 Solaar）：短通道=FF00:0001 outLen 7、长通道=FF00:0002 outLen 20（Bolt 特例 0xFF43）；`Hidpp.Request` 写后双通道读回匹配（0x10/0x11、idx、b2/b3，错误 0xFF/0x8F）；根 feature 0x0000 解析特性索引；电池特性依次试 0x1004/0x1000/0x1001/0x1F20（电压→锂电曲线插值，G 耳机曲线按 PID 区分——当前移植先走通用曲线）；接收器槽位 0xB5（Unifying 0x20+n-1、Bolt 0x50+n、扩展序列号 0x30+n-1）+ 通知位 0x00 bit0 + 0x41 连接通知；无槽位则 ping 0xFF（直连/蓝牙）或 1..6；HID++ 1.0 设备（ping 回错误 0x01）走寄存器 0x81/0x0D 与 0x81/0x07。设备 id 优先 `logi:unit:<unitid>`（0x0003），睡眠设备保 key 的持久化（BatteryHub 的 issue #586 机制）未移植。
+- **HidBatt**（drivers-hidbatt.cs）：GUID_DEVICE_BATTERY 枚举 + IOCTL_BATTERY_QUERY_TAG/INFORMATION/STATUS（0x00290040/44/48），BATTERY_INFORMATION.FullChargedCapacity 偏移 20、BATTERY_STATUS.PowerState 位 0x8=充电中；只查白名单 VID/PID（当前 QCY H3 Pro 3654:4A55），避免把笔记本电池/UPS 当外设。
+- **注意**：罗技驱动在本机无接收器，未真机验证过电池读取（冒烟仅确认无设备时安静退出）；等用户插优联/罗技设备后验证。
 

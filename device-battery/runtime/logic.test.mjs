@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { DEFAULT_CONFIG, normalizeConfig, bucketFor, decideNotify, selectableDevices } from './logic.mjs'
+import { DEFAULT_CONFIG, normalizeConfig, bucketFor, decideNotify, selectableDevices, deviceKindOf } from './logic.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -47,6 +47,22 @@ test('decideNotify notifies once per bucket and latches through recover', () => 
   assert.deepEqual(decideNotify(18, undefined, cfg), { notify: true, clearLatch: false, bucket: 'low' })
 })
 
+test('normalizeConfig keeps sanitized deviceKinds overrides', () => {
+  const cfg = normalizeConfig({ deviceKinds: { a: 'headset', b: 'nope', '': 'mouse' } })
+  assert.deepEqual({ ...cfg.deviceKinds }, { a: 'headset' })
+  const cleared = normalizeConfig({ deviceKinds: { a: '' } }, cfg)
+  assert.deepEqual({ ...cleared.deviceKinds }, {})
+})
+
+test('deviceKindOf maps names to card icons', () => {
+  assert.equal(deviceKindOf('雷柏无线鼠标'), 'mouse')
+  assert.equal(deviceKindOf('RK-100 Keyboard'), 'keyboard')
+  assert.equal(deviceKindOf('荣耀亲选耳夹式耳机'), 'headset')
+  assert.equal(deviceKindOf('小爱音箱'), 'speaker')
+  assert.equal(deviceKindOf('8BitDo Pro 2'), 'other')
+  assert.equal(deviceKindOf(''), 'other')
+})
+
 test('selectableDevices drops batteryless entries and muted ids', () => {
   const cfg = { mutedDevices: ['a'] }
   const devices = [
@@ -70,6 +86,17 @@ test('runtime/main.mjs stays self-contained protocol-wise (no bare console, hand
   assert.ok(source.includes('device-battery:low'))
   assert.ok(source.includes("method === 'test'"), 'settings 预览提醒走 sidecar test RPC')
   assert.ok(source.includes('device.charging === true'), '充电中的设备跳过提醒')
+  assert.ok(source.includes('sticky: critical'), '严重电量卡常驻（sticky），低电量档自动消失')
+  assert.ok(source.includes("op: 'resolve'"), '进入充电时按 eventId 收走提醒卡')
+  assert.ok(source.includes('publishEvent'), 'publish 带 requestId 追踪 eventId')
+  assert.ok(source.includes("op === 'resolved'"), '用户手动关卡后清理追踪')
+  assert.ok(source.includes('FAST_POLL_MS'), '有卡挂着时加速复查，充电收卡不用等一个完整轮询')
+  assert.ok(source.includes("'-Only'"), '快查走定向查询，只查挂卡的设备')
+  assert.ok(source.includes('watch-charging.ps1'), '常驻监视器：2 秒盯一次充电状态')
+  assert.ok(source.includes('ensureWatcher'), '卡片上屏即拉起充电监视器')
+  const psSource = readFileSync(new URL('./query-battery.ps1', import.meta.url), 'utf8')
+  assert.ok(psSource.includes('drivers-logitech.cs'), '罗技 HID++ 驱动已接入查询管线')
+  assert.ok(psSource.includes('drivers-hidbatt.cs'), 'HidBatt IOCTL 驱动已接入查询管线')
 })
 
 const psSmoke = (process.platform === 'win32' ? test : test.skip)

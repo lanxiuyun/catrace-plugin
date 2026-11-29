@@ -1,10 +1,14 @@
 /** Pure helpers for the device-battery sidecar: config normalization, threshold buckets, publish decisions. */
 
+/** 卡片图标的手动覆盖值（设置页点击循环）。 */
+export const ICON_KINDS = ['mouse', 'keyboard', 'headset', 'speaker', 'gamepad']
+
 export const DEFAULT_CONFIG = {
   threshold: 20,
   critical: 10,
   intervalMinutes: 10,
   mutedDevices: [],
+  deviceKinds: {},
 }
 
 export const MIN_INTERVAL_MINUTES = 1
@@ -27,6 +31,15 @@ export function normalizeConfig(input = {}, previous = DEFAULT_CONFIG) {
   const muted = Array.isArray(input.mutedDevices)
     ? [...new Set(input.mutedDevices.filter((v) => typeof v === 'string' && v.trim()))]
     : prev.mutedDevices
+  const kinds = { ...prev.deviceKinds }
+  if (input.deviceKinds && typeof input.deviceKinds === 'object' && !Array.isArray(input.deviceKinds)) {
+    for (const [id, kind] of Object.entries(input.deviceKinds)) {
+      if (typeof id === 'string' && id.trim()) {
+        if (typeof kind === 'string' && ICON_KINDS.includes(kind)) kinds[id] = kind
+        else delete kinds[id]
+      }
+    }
+  }
   return {
     threshold,
     critical,
@@ -37,6 +50,7 @@ export function normalizeConfig(input = {}, previous = DEFAULT_CONFIG) {
       prev.intervalMinutes,
     ),
     mutedDevices: muted,
+    deviceKinds: kinds,
   }
 }
 
@@ -63,6 +77,17 @@ export function decideNotify(level, previousBucket, config) {
   const notify = (bucket === 'critical' || bucket === 'low') && previousBucket !== bucket
   const clearLatch = bucket === 'ok' && !!previousBucket
   return { notify, clearLatch, bucket }
+}
+
+/** 设备类型（卡片图标用）：按名字归类，猜不出就是 other（蓝牙图标）。 */
+export function deviceKindOf(name) {
+  const text = String(name || '').toLowerCase()
+  if (/耳机|耳麦|headset|headphone|earbud|airpod/.test(text)) return 'headset'
+  if (/音箱|speaker|音响/.test(text)) return 'speaker'
+  if (/键盘|keyboard/.test(text)) return 'keyboard'
+  if (/鼠标|mouse/.test(text)) return 'mouse'
+  if (/手柄|gamepad|controller/.test(text)) return 'gamepad'
+  return 'other'
 }
 
 /** Keep only devices Windows actually reported a battery for; drop muted ids. */

@@ -18,18 +18,103 @@ const CSS = `
 .db-set .ed-unit { font-size:.75rem; color:var(--ct-text-muted); min-width:2.5rem; text-align:right; font-variant-numeric:tabular-nums; }
 .db-set .db-slider { width:8rem; }
 .db-set .db-num { width:9rem; }
-.db-set .db-chip {
-  display:inline-flex; align-items:center; gap:.375rem;
-  padding:.25rem .625rem; border-radius:999rem;
-  border:1px solid var(--ct-border); background:var(--ct-surface-2);
-  font-size:.75rem; color:var(--ct-text); cursor:pointer; user-select:none;
+.db-set .dev-list {
+  border: 1px solid var(--ct-border-card);
+  border-radius: 0.75rem;
+  background: var(--ct-surface);
+  overflow: hidden;
 }
-.db-set .db-chip:hover { border-color:var(--ct-accent); }
-.db-set .db-chip.is-muted { border-style:dashed; color:var(--ct-text-subtle); text-decoration:line-through; }
-.db-set .db-chip.is-low { color:var(--ct-warning-strong); border-color:var(--ct-warning); }
-.db-set .db-chip.is-critical { color:var(--ct-error-strong); border-color:var(--ct-error); }
+.db-set .dev-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.4375rem 0.75rem;
+}
+.db-set .dev-row + .dev-row { border-top: 1px solid var(--ct-border-card); }
+.db-set .dev-row.is-muted .dev-name { text-decoration: line-through; color: var(--ct-text-subtle); }
+.db-set .dev-main {
+  display: inline-flex; align-items: center; gap: 0.625rem; min-width: 0; flex: 1;
+  border: none; background: transparent; padding: 0; margin: 0;
+  font: inherit; color: inherit; cursor: pointer; text-align: left;
+}
+.db-set .dev-name { font-size: 0.8125rem; color: var(--ct-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-set .dev-pct { flex-shrink: 0; font-size: 0.75rem; color: var(--ct-text-muted); font-variant-numeric: tabular-nums; }
+.db-set .dev-pct.is-low { color: var(--ct-warning-strong); }
+.db-set .dev-pct.is-critical { color: var(--ct-error-strong); }
+.db-set .dev-kind {
+  flex-shrink: 0; display: inline-flex; align-items: center;
+  padding: 0.1875rem 0.5rem; border-radius: 999rem;
+  border: 1px dashed var(--ct-border); background: transparent;
+  font-size: 0.6875rem; color: var(--ct-text-subtle); cursor: pointer; user-select: none;
+  font-family: inherit;
+}
+.db-set .dev-kind:hover { color: var(--ct-text); border-color: var(--ct-accent); }
+.db-set .dev-kind svg { display: block; }
+.db-set .dev-kind.is-manual { border-style: solid; border-color: var(--ct-accent); color: var(--ct-accent); }
 `
-const DEFAULTS = { threshold: 20, critical: 10, intervalMinutes: 10, mutedDevices: [] }
+const DEFAULTS = { threshold: 20, critical: 10, intervalMinutes: 10, mutedDevices: [], deviceKinds: {} }
+/** 缓存超过这个时长视为过期，打开设置页时自动补一次检测。 */
+const CACHE_STALE_MS = 3 * 60_000
+
+function formatClock(ms) {
+  if (!Number.isFinite(ms)) return ''
+  const d = new Date(ms)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+const KIND_LABELS = { mouse: '鼠标', keyboard: '键盘', headset: '耳机', speaker: '音箱', gamepad: '手柄' }
+const KIND_ORDER = ['mouse', 'keyboard', 'headset', 'speaker', 'gamepad']
+
+const strokeAttrs = { stroke: 'currentColor', strokeWidth: '2', strokeLinecap: 'round', strokeLinejoin: 'round' }
+function svgIcon(paths, viewBox = '0 0 24 24') {
+  return h('svg', { viewBox, fill: 'none', xmlns: 'http://www.w3.org/2000/svg', 'aria-hidden': 'true', width: '0.9375rem', height: '0.9375rem' }, ...paths)
+}
+const KIND_ICONS = {
+  mouse: () => svgIcon([
+      h('rect', { x: '5', y: '2', width: '14', height: '20', rx: '7', ...strokeAttrs }),
+      h('path', { d: 'M12 6v4', ...strokeAttrs }),
+    ]),
+  keyboard: () => svgIcon([
+      h('path', { d: 'M10 8h.01', ...strokeAttrs }),
+      h('path', { d: 'M12 12h.01', ...strokeAttrs }),
+      h('path', { d: 'M14 8h.01', ...strokeAttrs }),
+      h('path', { d: 'M16 12h.01', ...strokeAttrs }),
+      h('path', { d: 'M18 8h.01', ...strokeAttrs }),
+      h('path', { d: 'M6 8h.01', ...strokeAttrs }),
+      h('path', { d: 'M7 16h10', ...strokeAttrs }),
+      h('path', { d: 'M8 12h.01', ...strokeAttrs }),
+      h('rect', { width: '20', height: '16', x: '2', y: '4', rx: '2', ...strokeAttrs }),
+    ]),
+  headset: () => svgIcon([
+      h('path', { d: 'M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3', ...strokeAttrs }),
+    ]),
+  speaker: () => svgIcon([
+      h('rect', { width: '16', height: '20', x: '4', y: '2', rx: '2', ...strokeAttrs }),
+      h('path', { d: 'M12 6h.01', ...strokeAttrs }),
+      h('circle', { cx: '12', cy: '14', r: '4', ...strokeAttrs }),
+      h('path', { d: 'M12 14h.01', ...strokeAttrs }),
+    ]),
+  gamepad: () => svgIcon([
+      h('line', { x1: '6', x2: '10', y1: '11', y2: '11', ...strokeAttrs }),
+      h('line', { x1: '8', x2: '8', y1: '9', y2: '13', ...strokeAttrs }),
+      h('line', { x1: '15', x2: '15.01', y1: '12', y2: '12', ...strokeAttrs }),
+      h('line', { x1: '18', x2: '18.01', y1: '10', y2: '10', ...strokeAttrs }),
+      h('path', { d: 'M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z', ...strokeAttrs }),
+    ]),
+  other: () => svgIcon([
+      h('path', { d: 'm7 7 10 10-5 5V2l5 5L7 17', ...strokeAttrs }),
+    ]),
+}
+
+/** 名字 → 类型（与 ui.mjs 的归类一致）。 */
+function kindOfName(name) {
+  const text = String(name || '').toLowerCase()
+  if (/耳机|耳麦|headset|headphone|earbud|airpod/.test(text)) return 'headset'
+  if (/音箱|speaker|音响/.test(text)) return 'speaker'
+  if (/键盘|keyboard/.test(text)) return 'keyboard'
+  if (/鼠标|mouse/.test(text)) return 'mouse'
+  if (/手柄|gamepad|controller/.test(text)) return 'gamepad'
+  return 'other'
+}
 
 function ensureStyles() {
   let el = document.getElementById(STYLE_ID)
@@ -108,6 +193,7 @@ export default function DeviceBatterySettings() {
   const [devices, setDevices] = useState([])
   const [detectBusy, setDetectBusy] = useState(false)
   const [detectError, setDetectError] = useState('')
+  const [lastPollAt, setLastPollAt] = useState(0)
   const [ready, setReady] = useState(false)
   const alive = useRef(true)
   const saveTimer = useRef(null)
@@ -159,13 +245,28 @@ export default function DeviceBatterySettings() {
       try {
         const raw = (await plugin.config.get()) || {}
         if (aborted) return
-        const loaded = { ...DEFAULTS, ...raw, mutedDevices: Array.isArray(raw.mutedDevices) ? [...raw.mutedDevices] : [] }
+        const loaded = { ...DEFAULTS, ...raw, mutedDevices: Array.isArray(raw.mutedDevices) ? [...raw.mutedDevices] : [], deviceKinds: raw.deviceKinds && typeof raw.deviceKinds === 'object' ? { ...raw.deviceKinds } : {} }
         configRef.current = loaded
         setConfig(loaded)
       } catch (error) {
         if (!aborted) notify(`读取配置失败：${errorText(error)}`, true)
       }
       setReady(true)
+      // 打开页面先用 sidecar 的缓存列表即时呈现，不用每次都手点检测；
+      // 缓存过期（超过 3 分钟）才自动补一次。
+      try {
+        const status = await plugin.sidecar.request('status')
+        if (aborted || !alive.current) return
+        const cached = (Array.isArray(status?.devices) ? status.devices : []).filter((d) => d && d.battery != null)
+        const at = Number(status?.lastPollAt) || 0
+        if (cached.length) {
+          setDevices(cached)
+          setLastPollAt(at)
+        }
+        if (!cached.length || Date.now() - at > CACHE_STALE_MS) void detect()
+      } catch {
+        /* sidecar 未就绪：留给用户手点 */
+      }
     })()
     return () => {
       alive.current = false
@@ -187,6 +288,7 @@ export default function DeviceBatterySettings() {
       } else {
         const rows = (Array.isArray(reply?.devices) ? reply.devices : []).filter((d) => d && d.battery != null)
         setDevices(rows)
+        setLastPollAt(Date.now())
         if (!rows.length) setDetectError('未发现报告电量的蓝牙设备（部分 2.4G 接收器不向系统上报电量）')
       }
     } catch (error) {
@@ -197,6 +299,18 @@ export default function DeviceBatterySettings() {
     } finally {
       if (alive.current) setDetectBusy(false)
     }
+  }
+
+  function cycleKind(id) {
+    const kinds = configRef.current.deviceKinds
+    const current = kinds[id] || ''
+    const order = ['', ...KIND_ORDER]
+    const at = order.indexOf(current)
+    const next = order[(at + 1) % order.length]
+    const nextKinds = { ...kinds }
+    if (next) nextKinds[id] = next
+    else delete nextKinds[id]
+    update({ deviceKinds: nextKinds })
   }
 
   function toggleMute(id) {
@@ -217,29 +331,39 @@ export default function DeviceBatterySettings() {
     section('提醒阈值', '电量低于阈值时弹出提醒；充电回升后自动复位，不会反复打扰。', [
       row('低电量阈值', slider({ value: config.threshold, min: 5, max: 50, label: '低电量阈值', isDisabled: !ready, onChange: setThreshold })),
       row('严重电量', slider({ value: config.critical, min: 1, max: Math.max(1, config.threshold - 1), label: '严重电量', isDisabled: !ready, onChange: setCritical }),
-        `低于 ${config.critical}% 时以更强的方式提醒`),
+        `低于 ${config.critical}% 时提醒卡变红并常驻，需手动关闭`),
     ]),
-    section('检测频率', '后台定期读取设备电量；检测本身不打扰你。', [
+    section('检测频率', '后台定期读取设备电量；检测本身不打扰你。有提醒卡待处理时会常驻盯充电状态（约 2 秒一次），插上充电很快自动收卡。', [
       row('轮询间隔（分钟）', numberField({ value: config.intervalMinutes, min: 1, max: 120, step: 1, label: '轮询间隔', isDisabled: !ready, onChange: setIntervalMinutes })),
     ]),
-    section('设备', '点「立即检测」查看当前在线设备的电量；点击设备可静音或恢复提醒。', [
+    section('设备', '当前在线设备的电量；点设备名静音/恢复，点右侧图标切换卡片图标（显示的就是卡片实际用的图标）。', [
       row('立即检测', h(Button, { size: 'sm', variant: 'tertiary', isDisabled: detectBusy, onClick: () => void detect() },
         detectBusy ? '检测中…' : '立即检测')),
       row('预览提醒', h(Button, { size: 'sm', variant: 'tertiary', isDisabled: !ready, onClick: () => void requestSidecar('test').catch((error) => notify(errorText(error), true)) },
         '弹一张测试卡')),
       detectError ? h('p', { className: 'section-note is-error' }, detectError) : null,
-      devices.length ? h('div', { className: 'preview-row' },
+      devices.length ? h('div', { key: 'devlist', className: 'dev-list' },
         ...devices.map((d) => {
           const muted = config.mutedDevices.includes(d.id)
           const charging = d.charging === true
-          const classes = ['db-chip', muted ? 'is-muted' : '', muted || charging ? '' : batteryClass(d.battery, config)].filter(Boolean).join(' ')
-          return h('span', {
-            key: d.id,
-            className: classes,
-            title: muted ? '点击恢复提醒' : charging ? '充电中，暂不提醒' : '点击静音这台设备',
-            onClick: () => toggleMute(d.id),
-          }, `${d.name} ${d.battery}%${charging ? ' · 充电中' : ''}`)
+          const levelClass = muted || charging ? '' : batteryClass(d.battery, config)
+          const manual = config.deviceKinds[d.id]
+          const effective = manual || d.kind || kindOfName(d.name)
+          const kindLabel = manual ? (KIND_LABELS[manual] || manual) : `自动（${KIND_LABELS[effective] || '其它'}）`
+          const Icon = KIND_ICONS[effective] || KIND_ICONS.other
+          return h('div', { key: d.id, className: `dev-row${muted ? ' is-muted' : ''}` },
+            h('button', { type: 'button', className: 'dev-main', title: muted ? '点击恢复提醒' : '点击静音这台设备', onClick: () => toggleMute(d.id) },
+              h('span', { className: 'dev-name', title: d.name }, d.name),
+              h('span', { className: `dev-pct ${levelClass}` }, `${d.battery}%${charging ? ' · 充电中' : ''}`)),
+            h('button', {
+              type: 'button', className: 'dev-kind' + (manual ? ' is-manual' : ''),
+              'aria-label': `图标类型: ${kindLabel}，点击切换`,
+              title: `卡片图标：${kindLabel}。点击切换（切回自动则按系统类别与名字判断）`,
+              onClick: () => cycleKind(d.id),
+            }, Icon()))
         })) : null,
+      devices.length && devices.some(d => config.deviceKinds[d.id]) ? h('p', { key: 'devnote', className: 'section-note' }, '手动指定的图标会一直生效，直到切回「自动」。') : null,
+      devices.length && lastPollAt ? h('p', { className: 'section-note' }, `上次检测 ${formatClock(lastPollAt)}（后台每 ${config.intervalMinutes} 分钟自动更新）`) : null,
     ]))
 }
 export { DeviceBatterySettings as Settings }
