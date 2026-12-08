@@ -187,6 +187,10 @@ function batteryClass(level, config) {
   return ''
 }
 
+function isVisibleDevice(device) {
+  return device && (device.battery != null || device.charging === true || (device.connected === true && device.kind === 'keyboard'))
+}
+
 export default function DeviceBatterySettings() {
   const [config, setConfig] = useState(() => ({ ...DEFAULTS, mutedDevices: [] }))
   const configRef = useRef(config)
@@ -257,7 +261,7 @@ export default function DeviceBatterySettings() {
       try {
         const status = await plugin.sidecar.request('status')
         if (aborted || !alive.current) return
-        const cached = (Array.isArray(status?.devices) ? status.devices : []).filter((d) => d && d.battery != null)
+        const cached = (Array.isArray(status?.devices) ? status.devices : []).filter(isVisibleDevice)
         const at = Number(status?.lastPollAt) || 0
         if (cached.length) {
           setDevices(cached)
@@ -286,7 +290,7 @@ export default function DeviceBatterySettings() {
         setDevices([])
         setDetectError('当前系统不是 Windows，无法读取设备电量')
       } else {
-        const rows = (Array.isArray(reply?.devices) ? reply.devices : []).filter((d) => d && d.battery != null)
+        const rows = (Array.isArray(reply?.devices) ? reply.devices : []).filter(isVisibleDevice)
         setDevices(rows)
         setLastPollAt(Date.now())
         if (!rows.length) setDetectError('未发现报告电量的蓝牙设备（部分 2.4G 接收器不向系统上报电量）')
@@ -354,7 +358,7 @@ export default function DeviceBatterySettings() {
           return h('div', { key: d.id, className: `dev-row${muted ? ' is-muted' : ''}` },
             h('button', { type: 'button', className: 'dev-main', title: muted ? '点击恢复提醒' : '点击静音这台设备', onClick: () => toggleMute(d.id) },
               h('span', { className: 'dev-name', title: d.name }, d.name),
-              h('span', { className: `dev-pct ${levelClass}` }, `${d.battery}%${charging ? ' · 充电中' : ''}`)),
+              h('span', { className: `dev-pct ${levelClass}` }, d.battery == null ? (charging ? '充电中' : '已连接 · 未提供电量') : `${d.battery}%${charging ? ' · 充电中' : ''}`)),
             h('button', {
               type: 'button', className: 'dev-kind' + (manual ? ' is-manual' : ''),
               'aria-label': `图标类型: ${kindLabel}，点击切换`,

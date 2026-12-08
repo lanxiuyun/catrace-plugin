@@ -132,7 +132,7 @@ test('manifest: react entry, whitelist events, node sidecar, disabled by default
   const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'))
   assert.equal(manifest.id, 'device-battery')
   assert.equal(manifest.uiFramework, 'react')
-  assert.equal(manifest.version, '26.11.29.11')
+  assert.equal(manifest.version, '26.12.7.1')
   assert.equal(manifest.sidecar.command, 'node')
   assert.deepEqual(manifest.sidecar.args, ['runtime/main.mjs'])
   assert.equal(manifest.enabledByDefault, false)
@@ -199,6 +199,43 @@ function cardHarness(props) {
   const tree = h.render(props)
   return { h, tree, closes, props }
 }
+
+test('settings shows cable charging without inventing a battery percentage', async () => {
+  const charging = { id: 'mouse', name: 'OGM ONE', battery: null, charging: true, kind: 'mouse' }
+  const h = harness({ sidecar: { request: async () => ({ ok: true, devices: [charging], lastPollAt: Date.now() }) } })
+  try {
+    await h.flush(); await h.flush()
+    const cached = find(h.tree, n => String(n.props?.className || '').includes('dev-pct'))
+    assert.equal(text(cached), '充电中')
+    click(h.tree, '立即检测')
+    await h.flush(); await h.flush()
+    const refreshed = find(h.tree, n => String(n.props?.className || '').includes('dev-pct'))
+    assert.equal(text(refreshed), '充电中')
+    assert.equal(String(refreshed.props.className).includes('is-critical'), false)
+  } finally { h.unmount() }
+})
+
+test('settings keeps a connected Keychron without battery data in cache and manual detection', async () => {
+  const devices = [
+    { id: 'keychron', name: 'Keychron K15 Pro', battery: null, connected: true, kind: 'keyboard' },
+    { id: 'offline', name: 'Offline keyboard', battery: null, connected: false, kind: 'keyboard' },
+    { id: 'speaker', name: 'Batteryless speaker', battery: null, connected: true, kind: 'speaker' },
+  ]
+  const h = harness({ sidecar: { request: async () => ({ ok: true, devices, lastPollAt: Date.now() }) } })
+  try {
+    await h.flush(); await h.flush()
+    for (let pass = 0; pass < 2; pass++) {
+      const rows = nodes(h.tree).filter(n => String(n.props?.className || '').includes('dev-row'))
+      assert.equal(rows.length, 1)
+      assert.ok(text(rows[0]).includes('Keychron K15 Pro'))
+      const pct = find(rows[0], n => String(n.props?.className || '').includes('dev-pct'))
+      assert.equal(text(pct), '已连接 · 未提供电量')
+      assert.equal(String(pct.props.className).includes('is-critical'), false)
+      click(h.tree, '立即检测')
+      await h.flush(); await h.flush()
+    }
+  } finally { h.unmount() }
+})
 
 test('card shows device icon, battery glyph and percent for a low battery mouse', () => {
   const props = { event: { id: 'e1', title: '雷柏无线鼠标 电量不足 13%', body: '电量偏低，记得充电', payload: { deviceId: 'd1', deviceName: '雷柏无线鼠标', kind: 'mouse', battery: 13, bucket: 'low' } }, isHovered: false, onClose: () => closes.push(1) }

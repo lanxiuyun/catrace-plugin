@@ -62,6 +62,23 @@ public static class RapooQuery
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool WriteFile(IntPtr h, byte[] buf, int count, out int written, IntPtr overlapped);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    static extern int CM_Locate_DevNodeW(out uint node, string instanceId, uint flags);
+    [DllImport("cfgmgr32.dll")]
+    static extern int CM_Get_DevNode_PropertyW(uint node, ref DEVPROPKEY key, out uint type, byte[] buffer, ref uint size, uint flags);
+
+    // Read the local PnP property store directly, avoiding the slow WMI cmdlet round-trip.
+    public static byte[] ReadDeviceProperty(string instanceId, string fmtid, uint pid)
+    {
+        uint node;
+        if (CM_Locate_DevNodeW(out node, instanceId, 0) != 0) return null;
+        var key = new DEVPROPKEY { fmtid = new Guid(fmtid), pid = pid };
+        var buffer = new byte[1024];
+        uint size = (uint)buffer.Length, type;
+        if (CM_Get_DevNode_PropertyW(node, ref key, out type, buffer, ref size, 0) != 0) return null;
+        Array.Resize(ref buffer, (int)size);
+        return buffer;
+    }
 
     static readonly Guid CONTAINER_FMTID = new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C");
 

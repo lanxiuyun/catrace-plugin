@@ -68,6 +68,23 @@ try {
     $deadline = (Get-Date).AddSeconds($MaxSeconds)
 
     if ($DeviceId -match '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-') {
+        # OGM ONE: a matching FA61 cable is enough to treat FA60 as charging.
+        $collections = [RapooQuery]::EnumerateAllCollections()
+        $isXenta = $false
+        foreach ($c in $collections) {
+            if ($c[1] -eq '1d57' -and $c[2] -eq 'fa60' -and $c[8] -eq 'OGM ONE' -and ($c[9] -replace '[{}]', '') -eq $DeviceId) { $isXenta = $true; break }
+        }
+        if ($isXenta) {
+            Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'drivers-xenta.cs'))) | Out-Null
+            while ((Get-Date) -lt $deadline) {
+                $wiredIds = [XentaQuery]::WiredReceiverIds([RapooQuery]::EnumerateAllCollections())
+                $charging = $wiredIds -contains ('{' + $DeviceId + '}')
+                Emit @{ type = 'charging-status'; id = $DeviceId; battery = $null; charging = $charging }
+                if ($charging) { exit 0 }
+                Start-Sleep -Milliseconds $IntervalMs
+            }
+            exit 0
+        }
         # ---- Rapoo dongle: open channel once, discover binding once, loop ----
         $ch = [RapooQuery]::FindChargeChannel($DeviceId)
         if (-not $ch) {

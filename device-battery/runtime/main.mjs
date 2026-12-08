@@ -134,6 +134,11 @@ function resolveEvent(eventId) {
 const watchers = new Map()
 
 function onChargingDetected(deviceId) {
+  lastDevices = lastDevices.map((device) => device.id === deviceId ? { ...device, charging: true } : device)
+  clearDeviceAlert(deviceId)
+}
+
+function clearDeviceAlert(deviceId) {
   const live = cards[deviceId]
   if (live && live.length) {
     for (const item of live) resolveEvent(item.eventId)
@@ -295,7 +300,7 @@ async function pollOnce() {
     const reply = await queryWindowsDevices(onlyIds)
     lastPollAt = Date.now()
     lastPollError = ''
-    lastDevices = reply.devices
+    acceptDevices(reply.devices)
     if (reply.unsupported) return
 
     let dirty = false
@@ -305,8 +310,6 @@ async function pollOnce() {
       // 进入充电：收走这张设备还在屏上的提醒卡，并复位提醒闩——拔线后若仍在
       // 低档会重新提醒；用户手动关过的卡 resolve 是无害 no-op。
       if (device.charging === true) {
-        dirty = true
-        onChargingDetected(device.id)
         continue
       }
       const decision = decideNotify(level, notified[device.id], config)
@@ -338,6 +341,7 @@ async function pollOnce() {
       } else if (decision.clearLatch) {
         delete notified[device.id]
         dirty = true
+        clearDeviceAlert(device.id)
       }
     }
     if (dirty) saveState()
@@ -368,12 +372,21 @@ function schedulePoll() {
   if (pollTimer.unref) pollTimer.unref()
 }
 
+function acceptDevices(devices) {
+  lastDevices = devices
+  // Cable presence can report charging without a percentage. Resolve these
+  // before the battery/mute filter, using the receiver's original device id.
+  for (const device of devices) {
+    if (device?.charging === true) onChargingDetected(device.id)
+  }
+}
+
 function handleRequest(message) {
   const method = message.method
   if (method === 'query') {
     queryWindowsDevices()
       .then((reply) => {
-        if (reply.ok) lastDevices = reply.devices
+        if (reply.ok) acceptDevices(reply.devices)
         respond(message.requestId, true, reply)
       })
       .catch((e) => respond(message.requestId, false, null, e?.message || String(e)))

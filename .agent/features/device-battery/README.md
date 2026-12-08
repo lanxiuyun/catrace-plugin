@@ -7,6 +7,7 @@
 - `device-battery/runtime/main.mjs` — sidecar 编排：轮询定时器、`query` / `setConfig` / `status` RPC、`op:publish` 低电量事件、`runtime/state.json` 提醒闩
 - `device-battery/runtime/logic.mjs` — 纯逻辑：配置归一、`bucketFor` / `decideNotify`（每设备每档位一次 + 回充复位）、`selectableDevices`
 - `device-battery/runtime/query-battery.ps1` — Windows 电量探针（只读，结果走 UTF-8 临时文件）
+- `device-battery/runtime/drivers-xenta.cs` — OGM ONE 接收器的被动电量帧读取
 - `device-battery/settings.mjs` — React 设置页（`__CATRACE_SETTINGS_UI__` 卡片 + HeroUI Slider/NumberField）
 - `device-battery/react-ui.test.mjs` / `device-battery/runtime/logic.test.mjs` — 回归（含真机 PS 冒烟，非 Windows 自动 skip）
 
@@ -14,7 +15,7 @@
 
 ### 路线 1：蓝牙（纯 PS，无 WinRT）
 
-- **数据源 = PnP 设备节点上的 DEVPROPKEY `{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2`**（0–100 字节）。Windows 自己把蓝牙电量写在这里：BLE 写在 `BTHLE\DEV_<MAC>` 容器节点，经典蓝牙写在免提等服务节点（`BTHENUM\{0000111E-...}_LOCALMFG&...\..._<MAC>_C00000000`）。`Get-PnpDeviceProperty -KeyName '<fmtid> pid'` 直接可读。
+- **数据源 = PnP 设备节点上的 DEVPROPKEY `{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2`**（0–100 字节）。Windows 自己把蓝牙电量写在这里：BLE 写在 `BTHLE\DEV_<MAC>` 容器节点，经典蓝牙写在免提等服务节点（`BTHENUM\{0000111E-...}_LOCALMFG&...\..._<MAC>_C00000000`）。通过 `RapooQuery.ReadDeviceProperty` 调用 `CM_Locate_DevNodeW` / `CM_Get_DevNode_PropertyW` 读取本地属性；CoD 使用同一接口（`2BD67D8B-8BEB-48D5-87E0-6CDA3428040A` pid 10）。逐节点的 `Get-PnpDeviceProperty` 在部分机器会长时间阻塞，导致整次查询超过 sidecar 的 90 秒超时，已有读数也无法返回。
 - **不要走 `System.Devices.AepBatteryLevel`**——这个名字在本机 propsystem 未注册，`FindAllAsync` 会报 "Property key syntax error"；正确别名是 `System.Devices.BatteryLife`。但 AEP 属性包与 GATT 读值在 PowerShell 5.1 都会撞 WinRT 编组坑：
   - IBuffer 转换失败（`DataReader.FromBuffer` 收到 `System.__ComObject`）；
   - 属性值是 `IReference<T>` 装箱，PS 解不出（打印为空）。
@@ -63,7 +64,12 @@
 
 ## 已知边界
 
-- 每次查询约 10–20 秒（逐节点 `Get-PnpDeviceProperty` + Rapoo 查询），默认 10 分钟轮询无所谓，设置页「立即检测」要等。
+- 全量查询包含设备枚举和接收器等待，通常需要数秒至十几秒；蓝牙属性通过本地接口读取，不再逐节点调用 WMI。
+- OGM ONE（`1D57:FA60`）只监听 usage page `000A`、5 字节输入的状态集合，不发送命令。帧 `03 model 40 state percent`，state 1=电池供电、2=外接电源、3=充电；连续两帧一致才采纳，避免重连瞬间的假 100%。读取最长 5.5 秒，超时取消并等待 IO 结束后释放资源，无帧则不生成电量。设备 id 使用容器 GUID，名称保留 HID 产品名。协议资料：Attack-Shark-Battery-KDE、daeoxide/attackshark-battery-windows（MIT）。本机实测 OGM ONE 7%、Sofle 100%。
+- **充满后的档位帧**：model byte `00` 且第 3 字节 ≥ `0x10` 时，第 3 字节高半字节表示四档电量，第 4 字节不是百分比。`0x10/0x30/0x70/0xF0` 档位分别映射为 25/50/75/100%，低半字节会因固件版本变化但可忽略；例如 `03 00 40 F7 0A` 是 100%，旧解析会误报为 10%。未知高半字节直接丢弃，不回退到第 4 字节。该规则与 BatteryHub v2.7 的修复和同型号 issue #792 一致。
+- **OGM ONE 使用 0–10 档**：该产品的普通帧实测为 `03 00 40 01 0A`，`0A` 表示满电；充电前 `07` 表示 70%。按 HID 产品名 `OGM ONE` 将普通档位乘 10，其他共享 `1D57:FA60` 接收器的型号仍按 0–100 解析。产品名匹配避免把同名接收器协议套到其他鼠标。
+- **OGM ONE 插线即视为充电**（用户指定规则）：检测到 `1D57:FA61` 有线 HID 节点，就将唯一的 OGM ONE `FA60` 接收器标记为 `charging=true`，沿用接收器 id 收起旧卡并复位提醒闩。有线端不返回电量时 `battery=null`，设置页只显示「充电中」，不补造百分比。定向查询、手动查询和常驻 watcher 共用 `XentaQuery.WiredReceiverIds`；watcher 每 2 秒检查节点，拔线后下一次检测恢复无线电量读取。多个 OGM ONE 接收器同时存在时不推断线缆归属。
+- Keychron K15 Pro 等蓝牙键盘没有电量读数时，只要根节点 `IsConnected`（`83DA6326-97A6-4088-9453-A1923F573B29` pid 15）为真且设备类别（`78C34FC8-104A-4ACA-9EA4-524D52996E57` pid 90）包含 `Input.Keyboard`，仍显示在列表中，标注「已连接 · 未提供电量」并使用键盘图标。`battery=null` 不参与低电量提醒。本机 K15 Pro 的 PnP 属性与标准 HID 输入/Feature 值均无电量数据；系统能显示连接和名称不代表提供百分比。
 - 鼠标休眠时 dongle 可能查不到应答（vt9 同样处理为「等待设备回复」），该轮无读数，不误报。
 - 闩状态存 `runtime/state.json`（已 gitignore）；进程重启后同一低档位会再提醒一次。
 - sidecar 超时 90s；非 Windows 平台 `query` 返回 `unsupported`，不建定时器。

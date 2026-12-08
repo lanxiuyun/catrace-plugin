@@ -27,7 +27,6 @@
 param([string]$OutFile, [string]$Only = '')
 
 $ErrorActionPreference = 'Stop'
-$K_BATT = '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2'
 $DEBUG = ($env:CATRACE_BATTERY_DEBUG -eq '1')
 
 $onlyIds = @()
@@ -61,9 +60,9 @@ $cs = [IO.File]::ReadAllText($csPath)
 function Convert-BtKind([string]$InstanceId, [string]$Mac, [bool]$HasRealHid) {
     try {
         if ($InstanceId -like 'BTHENUM\DEV_*' -or $InstanceId -like 'BTHLE\DEV_*') {
-            $p = Get-PnpDeviceProperty -InstanceId $InstanceId -KeyName 'DEVPKEY_Bluetooth_ClassOfDevice' -ErrorAction SilentlyContinue
-            if ($p -and $null -ne $p.Data) {
-                $cod = [int]$p.Data
+            $p = [RapooQuery]::ReadDeviceProperty($InstanceId, '2BD67D8B-8BEB-48D5-87E0-6CDA3428040A', 10)
+            if ($p -and $p.Length -eq 4) {
+                $cod = [BitConverter]::ToUInt32($p, 0)
                 $major = ($cod -shr 8) -band 0x1F
                 $minor = ($cod -shr 2) -band 0x3F
                 if ($major -eq 4) {
@@ -95,6 +94,7 @@ function Convert-BtKind([string]$InstanceId, [string]$Mac, [bool]$HasRealHid) {
 }
 function Get-BluetoothDevices {
     $byMac = @{}
+    $rootsByMac = @{}
     $realHidByMac = @{}
     $nodes = Get-PnpDevice -PresentOnly | Where-Object {
         $_.InstanceId -like 'BTHENUM*' -or $_.InstanceId -like 'BTHLE*'
@@ -106,13 +106,16 @@ function Get-BluetoothDevices {
             continue
         }
         if (-not (Test-Only $mac)) { continue }
+        if ($d.InstanceId -like 'BTHENUM\DEV_*' -or $d.InstanceId -like 'BTHLE\DEV_*') {
+            $rootsByMac[$mac] = [string]$d.InstanceId
+        }
         if ($d.InstanceId -like 'HID\*' -or $d.InstanceId -like 'HIDCLASS*') {
             $realHidByMac[$mac] = $true
         }
         $batt = $null
         try {
-            $p = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName $K_BATT -ErrorAction SilentlyContinue
-            if ($p -and $null -ne $p.Data) { $batt = [int]$p.Data }
+            $p = [RapooQuery]::ReadDeviceProperty($d.InstanceId, '104EA319-6EE2-4701-BD47-8DDBF425BBE5', 2)
+            if ($null -ne $p -and $p.Length -eq 1 -and $p[0] -le 100) { $batt = [int]$p[0] }
         } catch {
             $batt = $null
         }
@@ -155,8 +158,19 @@ function Get-BluetoothDevices {
     foreach ($entry in $byMac.Values) {
         $hint = Convert-BtKind ([string]$entry.instanceId) ([string]$entry.id) ($realHidByMac.ContainsKey([string]$entry.id))
         if ($hint) { $entry.kind = $hint }
+        # A connected keyboard remains discoverable even when its firmware does
+        # not expose battery data (e.g. Keychron K15 Pro over classic Bluetooth).
+        $root = $rootsByMac[[string]$entry.id]
+        if ($null -eq $entry.battery -and $root) {
+            $connected = [RapooQuery]::ReadDeviceProperty($root, '83DA6326-97A6-4088-9453-A1923F573B29', 15)
+            $category = [RapooQuery]::ReadDeviceProperty($root, '78C34FC8-104A-4ACA-9EA4-524D52996E57', 90)
+            if ($connected -and $connected[0] -ne 0 -and $category -and ([Text.Encoding]::Unicode.GetString($category) -split "`0") -contains 'Input.Keyboard') {
+                $entry.kind = 'keyboard'
+                $entry.connected = $true
+            }
+        }
     }
-    return @($byMac.Values | Where-Object { $null -ne $_.battery } | ForEach-Object { $_ })
+    return @($byMac.Values | Where-Object { $null -ne $_.battery -or ($_.kind -eq 'keyboard' -and $_.connected -eq $true) } | ForEach-Object { $_ })
 }
 
 # ---------------------------------------------------------------------------
@@ -209,11 +223,39 @@ if (-not $coreLoaded) {
 $rapooLoaded = $coreLoaded
 $logiLoaded = Add-CachedCSharp (Join-Path $PSScriptRoot 'drivers-logitech.cs') (Join-Path $cacheDir 'LogitechDriver.dll') 'LogitechDriver'
 $hidbattLoaded = Add-CachedCSharp (Join-Path $PSScriptRoot 'drivers-hidbatt.cs') (Join-Path $cacheDir 'HidBattDriver.dll') 'HidBattDriver'
+$xentaLoaded = Add-CachedCSharp (Join-Path $PSScriptRoot 'drivers-xenta.cs') (Join-Path $cacheDir 'XentaQuery.dll') 'XentaQuery'
 
 $devices = New-Object 'System.Collections.Generic.List[object]'
 foreach ($d in (Get-BluetoothDevices)) { $devices.Add($d) }
 
 $debugChannels = ''
+try {
+    if ($xentaLoaded) {
+        $collections = [RapooQuery]::EnumerateAllCollections()
+        $wiredIds = [XentaQuery]::WiredReceiverIds($collections)
+        foreach ($c in $collections) {
+            # OGM ONE receiver: only listen to its dedicated status collection.
+            if ($c[1] -ne '1d57' -or $c[2] -ne 'fa60' -or $c[3] -ne '0x000A' -or $c[5] -ne '5') { continue }
+            $id = $c[9]
+            if (-not $id -or -not (Test-Only $id)) { continue }
+            $wired = $wiredIds -contains $id
+            $reading = if (-not $wired) { [XentaQuery]::Read($c[0]) } else { $null }
+            if (-not $wired -and $null -eq $reading) { continue }
+            $devices.Add([ordered]@{
+                id = $id
+                name = $(if ($c[8]) { $c[8] } else { '无线鼠标' })
+                battery = $(if ($null -ne $reading) { [XentaQuery]::PercentFor([string]$c[8], $reading[0]) } else { $null })
+                charging = ($wired -or ($null -ne $reading -and $reading[1] -eq 3))
+                status = 'OK'
+                instanceId = ''
+                source = 'xenta-hid'
+                kind = 'mouse'
+            })
+        }
+    }
+} catch {
+    if ($DEBUG) { $debugChannels = 'xenta-error: ' + $_.Exception.Message }
+}
 try {
     foreach ($ans in [RapooQuery]::QueryRapoo()) {
         if ($ans.Percent -lt 0) { continue }
