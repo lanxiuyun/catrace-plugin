@@ -37,6 +37,14 @@ description: >
 - 通过 `plugin.events.publish/close` 发布 / 关闭事件；设置面板监听 `catrace:plugin-config-changed` 时按 `detail.pluginId` 过滤，并在刷新外部配置时保留未保存草稿。background 收到 `catrace:plugin-event-resolved` 时处理 `actionId`、`resolutionKind` 与 payload。插件事件与存储按插件身份隔离，不能通过消息自报其他 pluginId。
 - sidecar 能力使用宿主提供的 `plugin.dialog`、`audio`、`clipboard`、`shell`、`path` 等 API；语言读取 `plugin.i18n.getLocale()`。
 
+## 传感器活跃上报
+
+- 传感器或外部设备插件用 `plugin.activity.observe({ source, active, at? })` 上报当前分钟观测，宿主负责融合成最终活跃结果。`source` 使用 1–32 位字母、数字、`.`、`-`、`_`，宿主会存成 `plugin.<插件 id>.<source>`。
+- 宿主会把任意一次 `active=true` 当成**整分钟**活跃，因此阈值和聚合必须在插件内部完成：先累计有效使用时长、次数或状态持续时间，达到产品定义的阈值后再上报；不要一次触摸、一帧画面或单个事件就报 `true`。例如手机侧先统计本分钟累计使用达到阈值，再调用一次 `observe`。
+- `active=false` 只表示这一分钟捕获到了设备数据但没有正向证据；没有采到数据就不要调用。同一分钟同一来源重复上报是单调的，先报过 `true` 后再报 `false` 不会改回休息。
+- `at` 是 unix 秒，可省略；宿主按分钟末对齐，只接受最近 3 分钟。迟到上报只修历史记录，不会补发或撤销提醒。sidecar 使用 `{"op":"activity.observe","source":"phone","active":true}`。
+- 实时快照的当前分钟活跃秒数读 `plugin.activity.get().activeSeconds`；`count` 是兼容别名。不要直接写宿主 `records`。
+
 ## 验证与交付
 
 1. 检查 manifest JSON、入口存在、ESM 语法及 React 导出合同。
