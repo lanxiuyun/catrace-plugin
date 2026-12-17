@@ -1,7 +1,23 @@
 /** Timer settings: self-contained React function component, injected plugin facade. */
-const React = globalThis.__CATRACE_REACT__
-if (!React?.createElement) throw new Error('Catrace React runtime missing (__CATRACE_REACT__)')
+const React = globalThis.__CATRACE_REACT__ || {}
+const HeroUI = globalThis.__CATRACE_HEROUI__ || {}
+const { SettingsCard, SettingsCardRow } = globalThis.__CATRACE_SETTINGS_UI__ || {}
 const { createElement: h, useState, useEffect, useMemo, useRef } = React
+const {
+  AlertContent, AlertDescription, AlertIndicator, AlertRoot,
+  AlertDialogBackdrop, AlertDialogBody, AlertDialogCloseTrigger, AlertDialogContainer, AlertDialogDialog,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogHeading, AlertDialogIcon,
+  Button, CardContent, CardHeader, CardRoot, Chip, Input, ListBox, ListBoxItem,
+  NumberFieldDecrementButton, NumberFieldGroup, NumberFieldIncrementButton, NumberFieldInput, NumberFieldRoot,
+  SelectIndicator, SelectPopover, SelectRoot, SelectTrigger, SelectValue,
+  SliderFill, SliderRoot, SliderThumb, SliderTrack,
+  SwitchContent, SwitchControl, SwitchRoot, SwitchThumb, TextArea,
+} = HeroUI
+if (typeof h !== 'function' || !Button || !CardRoot || !Chip || !Input || !NumberFieldRoot
+  || !SelectRoot || !SwitchRoot || !SliderRoot || !TextArea || !AlertRoot || !AlertDialogBackdrop) {
+  throw new Error('Catrace React/HeroUI runtime missing')
+}
+if (!SettingsCard || !SettingsCardRow) throw new Error('Catrace settings UI runtime missing')
 const MAX_RULES = 20
 const MAX_DAILY_TIMES = 8
 const MIN_INTERVAL = 1
@@ -10,53 +26,59 @@ const MIN_CARD_SEC = 3
 const MAX_CARD_SEC = 600
 const DEFAULT_CARD_SEC = 8
 const CSS = `
-.timer-settings{width:100%;min-width:0;display:flex;flex-direction:column;gap:.75rem;color:var(--ct-text,#2e1065)}
-.timer-settings *{box-sizing:border-box}
-.timer-settings .header-row,.timer-settings .group-head,.timer-settings .rule-header{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
-.timer-settings .header-title,.timer-settings .group-label{margin:0;font-size:.75rem;font-weight:600;color:var(--ct-text-muted,#8b7aab);display:flex;align-items:center;gap:.5rem}
-.timer-settings .header-actions,.timer-settings .rule-title-row,.timer-settings .rule-acts{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;min-width:0}
-.timer-settings .group,.timer-settings .rule,.timer-settings .empty{background:var(--ct-surface,#fff);border:1px solid var(--ct-border,#ebe6f2);border-radius:.875rem;padding:1rem 1.25rem}
-.timer-settings .list{display:flex;flex-direction:column;gap:.75rem}
-.timer-settings .rule{display:flex;flex-direction:column;gap:.625rem}
-.timer-settings .rule.is-off{background:var(--ct-surface-2,#f8f7fc);border-style:dashed}
-.timer-settings .rule.is-off .rule-title{color:var(--ct-text-muted,#8b7aab)}
-.timer-settings .rule.is-editing{border-color:var(--ct-accent,#007aff)}
-.timer-settings .rule-title{margin:0;font-size:.875rem;font-weight:600;line-height:1.4}
-.timer-settings .rule-desc{margin:0;font-size:.8125rem;color:var(--ct-text-muted,#8b7aab);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
-.timer-settings button{font:inherit;font-size:.8125rem;padding:.375rem .625rem;border:1px solid var(--ct-border,#ddd6fe);border-radius:.375rem;color:inherit;background:var(--ct-surface,#fff);cursor:pointer;line-height:1.4}
-.timer-settings button:hover:not(:disabled){background:var(--ct-surface-2,#f3f0fa)}
-.timer-settings button.primary{background:var(--ct-accent,#007aff);color:#fff;border-color:transparent}
-.timer-settings button.danger{color:#b91c1c;border-color:#fecaca}
-.timer-settings :disabled{opacity:.5;cursor:default}
-.timer-settings input:not([type=checkbox]):not([type=range]):not([type=color]),.timer-settings textarea,.timer-settings select{font:inherit;font-size:.8125rem;color:inherit;background:var(--ct-surface,#fff);border:1px solid var(--ct-border,#d1d5db);border-radius:.375rem;padding:.4375rem .625rem;min-width:0}
-.timer-settings input[type=checkbox]{width:1rem;height:1rem;accent-color:var(--ct-accent,#007aff);cursor:pointer}
-.timer-settings input[type=range]{accent-color:var(--ct-accent,#007aff);width:8rem}
-.timer-settings textarea{resize:vertical}
-.timer-settings .timer-tag{display:inline-flex;align-items:center;gap:.25rem;font-size:.6875rem;font-weight:600;padding:.1875rem .4375rem;border-radius:999px;background:var(--ct-surface-2,#f3f0fa);color:var(--ct-text-muted,#6b7280)}
-.timer-settings .timer-tag.success{color:#047857;background:#d1fae5}
-.timer-settings .timer-tag.daily{color:#b45309;background:#fef3c7}
-.timer-settings .timer-tag button{border:0;padding:0 .125rem;background:transparent}
-.timer-settings .rule-editor{display:flex;flex-direction:column;gap:.625rem;padding-top:.75rem;border-top:1px solid var(--ct-border,#ebe6f2)}
-.timer-settings .ed-line{display:grid;grid-template-columns:4.75rem minmax(0,1fr);align-items:start;gap:.75rem}
-.timer-settings .ed-lab{font-size:.8125rem;font-weight:600;line-height:2rem}
-.timer-settings .ed-main{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;min-width:0}
-.timer-settings .grow{width:100%;flex:1;min-width:0}
-.timer-settings .ed-num{width:5.5rem}
-.timer-settings .ed-inline,.timer-settings .ed-switch-pair{display:inline-flex;align-items:center;gap:.375rem;font-size:.8125rem}
-.timer-settings .ed-times{display:flex;flex-direction:column;gap:.5rem;width:100%}
-.timer-settings .ed-add,.timer-settings .ed-chips,.timer-settings .ed-foot,.timer-settings .delete-confirm{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
-.timer-settings .ed-foot{justify-content:flex-end;padding-top:.5rem;border-top:1px solid var(--ct-border,#ebe6f2)}
-.timer-settings .ed-color-input{width:2rem;height:1.75rem;border:0;padding:0;background:transparent;cursor:pointer}
-.timer-settings .ed-sound-input{flex:1;min-width:8rem}
-.timer-settings .ed-empty,.timer-settings .empty{font-size:.8125rem;color:var(--ct-text-muted,#8b7aab)}
-.timer-settings .log-list{max-height:8.5rem;overflow:auto;margin-top:.5rem}
-.timer-settings .log-item{display:flex;gap:.5rem;font-size:.75rem;line-height:1.5;padding:.375rem 0}
-.timer-settings .log-time{flex-shrink:0;color:var(--ct-text-muted,#8b7aab);font-variant-numeric:tabular-nums}
-.timer-settings .log-text{overflow-wrap:anywhere}
-.timer-settings .log-item.err{color:#b91c1c}.timer-settings .log-item.warn{color:#b45309}.timer-settings .log-item.ok{color:#047857}
-.timer-settings .log-empty{font-size:.75rem;color:var(--ct-text-muted,#8b7aab)}
-.timer-settings :focus-visible{outline:.125rem solid var(--ct-accent,#007aff);outline-offset:.125rem}
-@media(max-width:36rem){.timer-settings .ed-line{grid-template-columns:1fr;gap:.25rem}}
+.timer-settings{width:100%;min-width:0;display:flex;flex-direction:column;gap:1.25rem}
+.timer-settings__head{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.timer-settings__heading-row{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.timer-settings__heading{margin:0;font-size:.875rem;font-weight:700;line-height:1.4}
+.timer-settings__actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.timer-settings__saving{font-size:.75rem;color:var(--ct-text-muted)}
+.timer-settings__list{display:flex;flex-direction:column;gap:.75rem;min-width:0}
+.timer-settings__empty{margin:0;padding:.5rem 0;font-size:.8125rem;color:var(--ct-text-muted)}
+.timer-rule{min-width:0}
+.timer-rule.is-off{background:var(--ct-surface-2);border:1px dashed var(--ct-border);box-shadow:none}
+.timer-rule.is-off .timer-rule__title{color:var(--ct-text-muted)}
+.timer-rule.is-off .timer-rule__title-row .chip{opacity:.55}
+.timer-rule.is-off .timer-rule__body{opacity:.65}
+.timer-rule.is-off:not(.is-editing) .timer-rule__actions > .button{opacity:.55}
+.timer-rule.is-off:not(.is-editing) .timer-rule__actions > .button:hover{opacity:.85}
+.timer-rule__head{display:flex;flex-direction:row;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.timer-rule__title-row{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;min-width:0}
+.timer-rule__title{margin:0;font-size:.875rem;font-weight:600;line-height:1.4}
+.timer-rule__actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.timer-rule__content{min-width:0}
+.timer-rule__body{margin:0;font-size:.8125rem;line-height:1.5;color:var(--ct-text-muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.timer-editor{display:flex;flex-direction:column;gap:.75rem;padding-top:.75rem;border-top:1px solid var(--ct-border);min-width:0}
+.timer-editor__foot{display:flex;justify-content:flex-end;gap:.5rem;padding-top:.25rem}
+.timer-inline{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;min-width:0;width:100%}
+.timer-times{display:flex;flex-direction:column;gap:.5rem;width:100%;min-width:0}
+.timer-chips{display:flex;align-items:center;gap:.375rem;flex-wrap:wrap;min-width:0}
+.timer-chip-remove{width:1rem;height:1rem;min-width:1rem;min-height:1rem;margin:0;padding:0;border-radius:999px;color:inherit;line-height:1}
+.timer-chip-remove:hover{background:var(--ct-surface-2);color:var(--ct-text)}
+.timer-unit{font-size:.75rem;color:var(--ct-text-muted);white-space:nowrap}
+.timer-num{width:9rem;max-width:100%}
+.timer-num--time{width:7.5rem}
+.timer-input{width:100%;min-width:0}
+.timer-mode{width:9rem;max-width:100%}
+.timer-color-input{width:2.25rem;height:2rem;padding:.125rem;border:1px solid var(--ct-border);border-radius:.5rem;background:var(--ct-surface);cursor:pointer}
+.timer-slider{width:8rem}
+.timer-value{min-width:2.5rem;text-align:right;font-size:.75rem;color:var(--ct-text-muted);font-variant-numeric:tabular-nums}
+.timer-readonly{font-size:.8125rem;color:var(--ct-text-muted)}
+.timer-audio{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;width:100%}
+.timer-audio__input{flex:1 1 12rem;min-width:8rem}
+.timer-logs{display:flex;flex-direction:column;gap:.25rem;min-width:0}
+.timer-logs__bar{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding-bottom:.25rem}
+.timer-logs__title{font-size:.75rem;color:var(--ct-text-muted)}
+.timer-log-list{max-height:8.5rem;overflow:auto;display:flex;flex-direction:column}
+.timer-log-item{display:flex;gap:.5rem;font-size:.75rem;line-height:1.5;padding:.375rem 0;border-top:1px solid var(--ct-border)}
+.timer-log-item:first-child{border-top:0}
+.timer-log-time{flex-shrink:0;color:var(--ct-text-muted);font-variant-numeric:tabular-nums}
+.timer-log-text{overflow-wrap:anywhere}
+.timer-log-item.is-err{color:var(--ct-error-strong)}
+.timer-log-item.is-warn{color:var(--ct-warning-strong)}
+.timer-log-item.is-ok{color:var(--ct-success-strong)}
+.timer-log-empty{font-size:.75rem;color:var(--ct-text-muted)}
+.timer-confirm-desc{margin:0;font-size:.8125rem;line-height:1.5;color:var(--ct-text-muted)}
+.timer-switch-label{font-size:.8125rem;font-weight:400}
 `
 function ensureStyles() {
   if (typeof document === 'undefined') return
@@ -486,48 +508,209 @@ export default function TimerSettings() {
   }
   const rules = useMemo(() => [...settings.rules].sort(compareRules), [settings.rules])
   const creating = editingId === '__new__'
-  const button = (text, onClick, options = {}) => h('button', { type: 'button', onClick, ...options }, text)
-  const numberInput = (value, onChange, min, max, label, options = {}) => h('input', { type: 'number', className: 'ed-num', value, min, max, step: 1, 'aria-label': label, onChange: (e) => onChange(clamp(e.target.value, min, max)), ...options })
-  const checkbox = (label, checked, onChange, options = {}) => h('label', { className: 'ed-switch-pair' }, h('input', { type: 'checkbox', checked, onChange: (e) => onChange(e.target.checked), ...options }), label)
-  const row = (label, content) => h('div', { className: 'ed-line', key: label }, h('span', { className: 'ed-lab' }, label), h('div', { className: 'ed-main' }, content))
-  const tag = (text, kind = '') => h('span', { className: `timer-tag ${kind}`, key: text }, text)
+  const button = (text, onClick, options = {}) => h(Button, { size: 'sm', variant: 'secondary', onClick, ...options }, text)
+  const numberField = (value, onChange, min, max, label, options = {}) => h(NumberFieldRoot, {
+    variant: 'secondary',
+    className: `timer-num${options.className ? ` ${options.className}` : ''}`,
+    value,
+    minValue: min,
+    maxValue: max,
+    step: 1,
+    formatOptions: { useGrouping: false },
+    isDisabled: options.isDisabled,
+    'aria-label': label,
+    onChange: (next) => {
+      if (!Number.isFinite(next)) return
+      if (next < min || next > max) return
+      onChange(Math.round(next))
+    },
+  }, h(NumberFieldGroup, null,
+    h(NumberFieldDecrementButton, { 'aria-label': `减少${label}` }),
+    h(NumberFieldInput, null),
+    h(NumberFieldIncrementButton, { 'aria-label': `增加${label}` })))
+  const switchControl = (checked, onChange, ariaLabel, text = '', isDisabled) => h(SwitchRoot, {
+    size: 'sm',
+    isSelected: checked,
+    isDisabled,
+    'aria-label': ariaLabel,
+    onChange,
+  }, h(SwitchContent, null, h(SwitchControl, null, h(SwitchThumb)),
+    text ? h('span', { className: 'timer-switch-label' }, text) : null))
+  const tag = (text, color = 'default', key = text) => h(Chip, { key, size: 'sm', variant: 'soft', color }, text)
+  const timeChip = (time) => h(Chip, { key: time, size: 'sm', variant: 'soft', color: 'default' },
+    h('span', null, time),
+    h(Button, {
+      isIconOnly: true,
+      size: 'sm',
+      variant: 'ghost',
+      className: 'timer-chip-remove',
+      'aria-label': `删除时间点 ${time}`,
+      onClick: () => updateForm({ daily_times: form.daily_times.filter((t) => t !== time) }),
+    }, '×'))
+  const modeSelect = () => h(SelectRoot, {
+    variant: 'secondary',
+    className: 'timer-mode',
+    value: form.mode,
+    onChange: (next) => { if (next != null) updateForm({ mode: String(next) }) },
+  },
+    h(SelectTrigger, { 'aria-label': '提醒方式' }, h(SelectValue), h(SelectIndicator)),
+    h(SelectPopover, null, h(ListBox, null,
+      h(ListBoxItem, { id: 'interval', key: 'interval', textValue: '时间间隔' }, '时间间隔'),
+      h(ListBoxItem, { id: 'daily', key: 'daily', textValue: '每日定点' }, '每日定点'))))
   const renderEditor = () => {
     const eye = isEyeRule(settings.rules.find((r) => r.id === editingId))
-    return h('div', { className: 'rule-editor' },
-      row('标题', eye ? h('span', { className: 'ed-readonly' }, EYE_FIXED.title) : h('input', { className: 'grow', value: form.title, placeholder: '例如：护眼提醒', onChange: (e) => updateForm({ title: e.target.value }) })),
-      row('正文', h('textarea', { className: 'grow', rows: 2, value: form.body, placeholder: '远眺一下，放松眼睛。', onChange: (e) => updateForm({ body: e.target.value }) })),
-      row('触发', h(React.Fragment, null,
-        eye ? tag('时间间隔') : h('select', { value: form.mode, 'aria-label': '提醒方式', onChange: (e) => updateForm({ mode: e.target.value }) }, h('option', { value: 'interval' }, '时间间隔'), h('option', { value: 'daily' }, '每日定点')),
-        eye || form.mode === 'interval' ? h(React.Fragment, null,
-          h('span', { className: 'ed-inline' }, '每 ', numberInput(form.interval_minutes, (v) => updateForm({ interval_minutes: v }), MIN_INTERVAL, MAX_INTERVAL, '间隔分钟'), ' 分钟'),
-          eye ? tag('休息重置', 'success') : checkbox('休息重置', !!form.reset_on_rest, (v) => updateForm({ reset_on_rest: v }), { title: '无电脑操作时，从休息结束后重新计时' }))
-          : h('div', { className: 'ed-times' },
-            h('div', { className: 'ed-chips' }, form.daily_times.length ? form.daily_times.map((time) => h('span', { className: 'timer-tag', key: time }, time, button('×', () => updateForm({ daily_times: form.daily_times.filter((t) => t !== time) }), { 'aria-label': `删除时间点 ${time}` }))) : h('span', { className: 'ed-empty' }, '尚未添加时间点')),
-            h('div', { className: 'ed-add', onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addDailyTime() } } }, numberInput(draftHour, setDraftHour, 0, 23, '小时'), '时', numberInput(draftMinute, setDraftMinute, 0, 59, '分钟'), '分', button('添加', addDailyTime, { disabled: form.daily_times.length >= MAX_DAILY_TIMES }))))),
-      row('通知', h(React.Fragment, null, checkbox('卡片常驻', !!form.sticky, (v) => updateForm({ sticky: v })), !form.sticky ? h('span', { className: 'ed-inline' }, '停留 ', numberInput(form.card_duration_sec, (v) => updateForm({ card_duration_sec: v }), MIN_CARD_SEC, MAX_CARD_SEC, '停留秒数'), ' 秒') : null)),
-      row('颜色', h(React.Fragment, null, h('input', { type: 'color', value: colorInputValue(form.accent_color), className: 'ed-color-input', 'aria-label': '卡片颜色', onChange: (e) => updateForm({ accent_color: e.target.value }) }), form.accent_color ? button('恢复默认', () => updateForm({ accent_color: '' })) : null)),
-      row('提示音', checkbox('触发时播放提示音', !!form.sound_enabled, (v) => updateForm({ sound_enabled: v }))),
-      form.sound_enabled ? row('音量', h(React.Fragment, null, h('input', { type: 'range', min: 0, max: 1, step: .05, value: form.sound_volume, 'aria-label': '提示音音量', onChange: (e) => updateForm({ sound_volume: Number(e.target.value) }) }), h('span', null, `${Math.round(form.sound_volume * 100)}%`))) : null,
-      form.sound_enabled ? row('音频', h(React.Fragment, null, h('input', { className: 'ed-sound-input', readOnly: true, value: form.sound_path || '使用默认提示音', 'aria-label': '提示音文件' }), button(form.sound_path ? '更换' : '选择', pickSound), form.sound_path ? button('恢复默认', () => updateForm({ sound_path: '' })) : null, button('预览', playPreview))) : null,
-      h('div', { className: 'ed-foot' }, button('取消', closeEditor), button(creating ? '创建' : '保存', saveEditor, { className: 'primary' })))
+    const trigger = h('div', { className: 'timer-inline' },
+      eye ? h(Chip, { size: 'sm', variant: 'soft', color: 'default' }, '时间间隔') : modeSelect(),
+      eye || form.mode === 'interval'
+        ? h(React.Fragment, null,
+            h('span', { className: 'timer-unit' }, '每'),
+            numberField(form.interval_minutes, (v) => updateForm({ interval_minutes: v }), MIN_INTERVAL, MAX_INTERVAL, '间隔分钟'),
+            h('span', { className: 'timer-unit' }, '分钟'),
+            eye
+              ? h(Chip, { size: 'sm', variant: 'soft', color: 'success' }, '休息重置')
+              : switchControl(!!form.reset_on_rest, (v) => updateForm({ reset_on_rest: v }), '休息重置', '休息重置'))
+        : h('div', { className: 'timer-times' },
+            h('div', { className: 'timer-chips' },
+              form.daily_times.length
+                ? form.daily_times.map(timeChip)
+                : h('span', { className: 'timer-unit' }, '尚未添加时间点')),
+            h('div', {
+              className: 'timer-inline',
+              onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addDailyTime() } },
+            },
+              numberField(draftHour, setDraftHour, 0, 23, '小时', { className: 'timer-num--time' }),
+              h('span', { className: 'timer-unit' }, '时'),
+              numberField(draftMinute, setDraftMinute, 0, 59, '分钟', { className: 'timer-num--time' }),
+              h('span', { className: 'timer-unit' }, '分'),
+              button('添加', addDailyTime, { variant: 'secondary', isDisabled: form.daily_times.length >= MAX_DAILY_TIMES }))))
+    return h('div', { className: 'timer-editor' },
+      h(SettingsCardRow, {
+        title: '标题',
+        stack: true,
+        control: eye
+          ? h('span', { className: 'timer-readonly' }, EYE_FIXED.title)
+          : h(Input, { variant: 'secondary', className: 'timer-input', value: form.title, placeholder: '例如：护眼提醒', 'aria-label': '标题', onChange: (e) => updateForm({ title: e.target.value }) }),
+      }),
+      h(SettingsCardRow, {
+        title: '正文',
+        stack: true,
+        control: h(TextArea, { variant: 'secondary', className: 'timer-input', rows: 2, value: form.body, placeholder: '远眺一下，放松眼睛。', 'aria-label': '正文', onChange: (e) => updateForm({ body: e.target.value }) }),
+      }),
+      h(SettingsCardRow, { title: '触发', stack: true, control: trigger }),
+      h(SettingsCardRow, {
+        title: '通知',
+        stack: true,
+        control: h('div', { className: 'timer-inline' },
+          switchControl(!!form.sticky, (v) => updateForm({ sticky: v }), '卡片常驻', '卡片常驻'),
+          !form.sticky ? h(React.Fragment, null,
+            h('span', { className: 'timer-unit' }, '停留'),
+            numberField(form.card_duration_sec, (v) => updateForm({ card_duration_sec: v }), MIN_CARD_SEC, MAX_CARD_SEC, '停留秒数'),
+            h('span', { className: 'timer-unit' }, '秒')) : null),
+      }),
+      h(SettingsCardRow, {
+        title: '颜色',
+        stack: true,
+        control: h('div', { className: 'timer-inline' },
+          h('input', { type: 'color', className: 'timer-color-input', value: colorInputValue(form.accent_color), 'aria-label': '卡片颜色', onChange: (e) => updateForm({ accent_color: e.target.value }) }),
+          form.accent_color ? button('恢复默认', () => updateForm({ accent_color: '' }), { variant: 'tertiary' }) : null),
+      }),
+      h(SettingsCardRow, {
+        title: '提示音',
+        stack: true,
+        control: h('div', { className: 'timer-inline' },
+          switchControl(!!form.sound_enabled, (v) => updateForm({ sound_enabled: v }), '触发时播放提示音', '触发时播放提示音')),
+      }),
+      form.sound_enabled ? h(SettingsCardRow, {
+        title: '音量',
+        stack: true,
+        control: h('div', { className: 'timer-inline' },
+          h(SliderRoot, {
+            className: 'timer-slider',
+            value: form.sound_volume,
+            minValue: 0,
+            maxValue: 1,
+            step: 0.05,
+            'aria-label': '提示音音量',
+            onChange: (next) => { if (typeof next === 'number') updateForm({ sound_volume: next }) },
+          }, h(SliderTrack, null, h(SliderFill), h(SliderThumb))),
+          h('span', { className: 'timer-value' }, `${Math.round(form.sound_volume * 100)}%`)),
+      }) : null,
+      form.sound_enabled ? h(SettingsCardRow, {
+        title: '音频',
+        stack: true,
+        control: h('div', { className: 'timer-audio' },
+          h(Input, { variant: 'secondary', className: 'timer-audio__input', readOnly: true, value: form.sound_path || '使用默认提示音', 'aria-label': '提示音文件' }),
+          button(form.sound_path ? '更换' : '选择', pickSound, { variant: 'secondary' }),
+          form.sound_path ? button('恢复默认', () => updateForm({ sound_path: '' }), { variant: 'tertiary' }) : null,
+          button('预览', playPreview, { variant: 'tertiary' })),
+      }) : null,
+      h('div', { className: 'timer-editor__foot' },
+        button('取消', closeEditor, { variant: 'secondary' }),
+        button(creating ? '创建' : '保存', saveEditor, { variant: 'primary' })))
   }
+  const deleteRule = deleteId ? settings.rules.find((r) => r.id === deleteId) : null
   return h('div', { className: 'timer-settings', 'aria-busy': loading },
-    h('div', { className: 'header-row' }, h('h3', { className: 'header-title' }, '提醒列表 ', tag(String(rules.length))), h('div', { className: 'header-actions' }, saving ? h('span', { role: 'status' }, '保存中…') : null, button('新建提醒', openCreate, { className: 'primary', disabled: loading || !!loadError || creating || rules.length >= MAX_RULES }))),
-    loadError ? h('div', { className: 'empty', role: 'alert' }, loadError, button('重试', () => setAttempt((n) => n + 1))) : null,
-    h('div', { className: 'list' },
-      creating ? h('section', { className: 'rule create-card is-editing' }, h('h3', { className: 'rule-title' }, '新建提醒'), renderEditor()) : null,
-      loading ? h('div', { className: 'empty' }, '加载中…') : rules.map((rule) => {
+    h('div', { className: 'timer-settings__head' },
+      h('div', { className: 'timer-settings__heading-row' },
+        h('h2', { className: 'timer-settings__heading' }, '提醒列表'),
+        h(Chip, { size: 'sm', variant: 'soft', color: 'default' }, String(rules.length))),
+      h('div', { className: 'timer-settings__actions' },
+        saving ? h('span', { className: 'timer-settings__saving', role: 'status' }, '保存中…') : null,
+        button('新建提醒', openCreate, { variant: 'primary', isDisabled: loading || !!loadError || creating || rules.length >= MAX_RULES }))),
+    loadError ? h(AlertRoot, { status: 'danger', role: 'alert' },
+      h(AlertIndicator),
+      h(AlertContent, null, h(AlertDescription, null, loadError)),
+      button('重试', () => setAttempt((n) => n + 1), { variant: 'secondary' })) : null,
+    h('div', { className: 'timer-settings__list' },
+      creating ? h(CardRoot, { className: 'timer-rule is-editing' },
+        h(CardHeader, { className: 'timer-rule__head' },
+          h('div', { className: 'timer-rule__title-row' },
+            h('h3', { className: 'timer-rule__title' }, '新建提醒'))),
+        h(CardContent, { className: 'timer-rule__content' }, renderEditor())) : null,
+      loading ? h('p', { className: 'timer-settings__empty' }, '加载中…') : rules.length === 0 ? h('p', { className: 'timer-settings__empty' }, '暂无提醒') : rules.map((rule) => {
         const editing = editingId === rule.id
         const meta = ruleMetaParts(rule)
-        return h('section', { key: rule.id, className: `rule${rule.enabled ? '' : ' is-off'}${editing ? ' is-editing' : ''}` },
-          h('div', { className: 'rule-header' }, h('div', { className: 'rule-title-row' }, h('h3', { className: 'rule-title' }, rule.title || '定时提醒'), !editing ? h(React.Fragment, null, tag(meta.schedule.label, meta.schedule.kind), tag(meta.stay), meta.restReset ? tag('休息重置', 'success') : null) : null),
-            h('div', { className: 'rule-acts' }, editing ? button('收起', closeEditor) : h(React.Fragment, null,
-              button(testingId === rule.id ? '…' : '测试', () => void sendTest(rule), { disabled: !!testingId || creating }),
-              button('编辑', () => openEdit(rule), { disabled: creating }),
-              !rule.builtin && !isEyeRule(rule) ? button('删除', () => setDeleteId(rule.id), { className: 'danger', disabled: creating }) : null),
-              h('input', { type: 'checkbox', role: 'switch', checked: !!rule.enabled, disabled: editing || creating, 'aria-label': `启用 ${rule.title || '定时提醒'}`, onChange: (e) => patch((next) => { const target = next.rules.find((r) => r.id === rule.id); if (target) target.enabled = e.target.checked }) }))),
-          deleteId === rule.id ? h('div', { className: 'delete-confirm', role: 'group', 'aria-label': '删除确认' }, `确认删除「${rule.title || '定时提醒'}」？此操作不可撤销。`, button('取消', () => setDeleteId(null)), button('删除', () => removeRule(rule.id), { className: 'danger' })) : null,
-          editing ? renderEditor() : rule.enabled && rule.body ? h('p', { className: 'rule-desc' }, rule.body) : null)
+        return h(CardRoot, { key: rule.id, variant: rule.enabled ? 'default' : 'secondary', className: `timer-rule${rule.enabled ? '' : ' is-off'}${editing ? ' is-editing' : ''}` },
+          h(CardHeader, { className: 'timer-rule__head' },
+            h('div', { className: 'timer-rule__title-row' },
+              h('h3', { className: 'timer-rule__title' }, rule.title || '定时提醒'),
+              !editing ? h(React.Fragment, null,
+                tag(meta.schedule.label, meta.schedule.kind === 'daily' ? 'warning' : 'default'),
+                tag(meta.stay),
+                meta.restReset ? tag('休息重置', 'success') : null) : null),
+            h('div', { className: 'timer-rule__actions' },
+              editing ? button('收起', closeEditor, { variant: 'tertiary' }) : h(React.Fragment, null,
+                button(testingId === rule.id ? '发送中…' : '测试', () => void sendTest(rule), { variant: 'secondary', isDisabled: !!testingId || creating }),
+                button('编辑', () => openEdit(rule), { variant: 'tertiary', isDisabled: creating }),
+                !rule.builtin && !isEyeRule(rule) ? button('删除', () => setDeleteId(rule.id), { variant: 'danger-soft', isDisabled: creating }) : null),
+              switchControl(!!rule.enabled, (v) => patch((next) => { const target = next.rules.find((r) => r.id === rule.id); if (target) target.enabled = v }), `启用 ${rule.title || '定时提醒'}`, '', editing || creating))),
+          h(CardContent, { className: 'timer-rule__content' },
+            editing ? renderEditor() : rule.enabled && rule.body ? h('p', { className: 'timer-rule__body' }, rule.body) : null))
       })),
-    h('section', { className: 'group' }, h('div', { className: 'group-head' }, h('h3', { className: 'group-label' }, '运行日志'), logs.length ? button('清空', () => setLogs([])) : null), h('div', { className: 'log-list', role: 'log' }, logs.length ? logs.map((entry) => h('div', { key: entry.id, className: `log-item ${entry.type}` }, h('span', { className: 'log-time' }, entry.time), h('span', { className: 'log-text' }, entry.text))) : h('div', { className: 'log-empty' }, '暂无日志'))))
+    h(SettingsCard, {
+      title: '运行日志',
+      description: '记录测试发送、预览与保存错误，仅保留本次打开设置页后的最近 50 条。',
+    }, h('div', { className: 'timer-logs' },
+      logs.length ? h('div', { className: 'timer-logs__bar' },
+        h('span', { className: 'timer-logs__title' }, `共 ${logs.length} 条`),
+        button('清空', () => setLogs([]), { variant: 'tertiary' })) : null,
+      h('div', { className: 'timer-log-list', role: 'log' },
+        logs.length
+          ? logs.map((entry) => h('div', { key: entry.id, className: `timer-log-item is-${entry.type}` },
+              h('span', { className: 'timer-log-time' }, entry.time),
+              h('span', { className: 'timer-log-text' }, entry.text)))
+          : h('span', { className: 'timer-log-empty' }, '暂无日志')))),
+    h(AlertDialogBackdrop, {
+      isOpen: !!deleteRule,
+      onOpenChange: (open) => { if (!open) setDeleteId(null) },
+    }, deleteRule ? h(AlertDialogContainer, null,
+      h(AlertDialogDialog, null,
+        h(AlertDialogCloseTrigger),
+        h(AlertDialogHeader, null,
+          h(AlertDialogIcon, { status: 'danger' }),
+          h(AlertDialogHeading, null, '删除提醒')),
+        h(AlertDialogBody, null, h('p', { className: 'timer-confirm-desc' }, `确认删除「${deleteRule.title || '定时提醒'}」？此操作不可撤销。`)),
+        h(AlertDialogFooter, null,
+          h(Button, { slot: 'close', size: 'sm', variant: 'secondary', onClick: () => setDeleteId(null) }, '取消'),
+          h(Button, { slot: 'close', size: 'sm', variant: 'danger', onClick: () => removeRule(deleteRule.id) }, '删除')))) : null))
 }
