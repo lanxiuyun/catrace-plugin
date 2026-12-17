@@ -304,6 +304,7 @@ async function publishDue(rule, locale) {
     payload: {
       rule_id: rule.id,
       mode,
+      sticky,
       auto_hide_ms: sticky ? 0 : cardSec * 1000,
       card_duration_sec: cardSec,
       accent_color: normalizeAccentColor(rule.accent_color),
@@ -333,12 +334,17 @@ async function onMinuteTick() {
   for (const rule of settings.rules) {
     if (!rule.enabled) continue
     if (isSnoozed(rule.id) || !canSend(rule.id)) continue
+    const snoozeAt = snoozeUntil.get(rule.id)
+    const snoozeDue = snoozeAt != null && snoozeAt <= Date.now()
 
     if (rule.mode === 'interval') {
       if (!activity.active) continue
       const interval = clamp(rule.interval_minutes, MIN_INTERVAL, MAX_INTERVAL)
       let overdue = false
-      if (rule.last_fired_at == null) {
+      if (snoozeDue) {
+        snoozeUntil.delete(rule.id)
+        overdue = true
+      } else if (rule.last_fired_at == null) {
         // First anchor without fire — avoid burst on enable.
         rule.last_fired_at = ts
         dirty = true
@@ -375,11 +381,15 @@ async function onMinuteTick() {
       }
     } else {
       const times = normalizeDailyTimes(rule.daily_times)
-      if (!times.includes(hhmm)) continue
-      const key = todayKey(date, hhmm)
-      if ((rule.last_daily_keys || []).includes(key)) continue
+      if (snoozeDue) {
+        snoozeUntil.delete(rule.id)
+      } else {
+        if (!times.includes(hhmm)) continue
+        const key = todayKey(date, hhmm)
+        if ((rule.last_daily_keys || []).includes(key)) continue
+        rule.last_daily_keys = pruneDailyKeys([...(rule.last_daily_keys || []), key], date)
+      }
       markSent(rule.id)
-      rule.last_daily_keys = pruneDailyKeys([...(rule.last_daily_keys || []), key], date)
       dirty = true
       try {
         await publishDue(rule, locale)
@@ -412,14 +422,45 @@ async function handleResolved(detail) {
 
   if (detail.resolutionKind !== 'action' && !actionId) return
 
+  let handled = false
   if (actionId === 'ack') {
     await applyAck(ruleId)
+    handled = true
   } else if (actionId === 'snooze_5') {
     clearSnooze(ruleId)
     snooze(ruleId, 5)
+    handled = true
   } else if (actionId === 'skip') {
     await applySkip(ruleId)
+    handled = true
   }
+
+  if (handled && await isStickyCard(payload, ruleId)) {
+    await dismissCard(ruleId)
+  }
+}
+
+async function isStickyCard(payload, ruleId) {
+  if (payload && typeof payload.sticky === 'boolean') return payload.sticky
+  try {
+    const raw = await plugin.config.get()
+    const rules = raw && Array.isArray(raw.rules) ? raw.rules : []
+    const rule = rules.find((r) => r && r.id === ruleId)
+    return !!(rule && rule.sticky)
+  } catch {
+    return false
+  }
+}
+
+async function dismissCard(ruleId) {
+  await plugin.events.publish({
+    eventType: 'reminder.timer.due',
+    kind: 'timer',
+    title: '',
+    body: '',
+    payload: { rule_id: ruleId, dismiss: true },
+    dedupeKey: `reminder.timer.due:${ruleId}`,
+  })
 }
 
 async function applyAck(ruleId) {
