@@ -7,7 +7,7 @@ import { focusExternalWindow } from './focus-windows.mjs'
 import { publishTestCard } from './preview-cards.mjs'
 import { DEFAULT_MODE, DEDUP_MS, EVENT_BODY, PERM_WAIT_MS, HTTP_PORT } from './constants.mjs'
 import { cacheKey, cardBody, cardTitle, createTitleCache, normalizeHookData } from './hook-data.mjs'
-import { createPidChainCache } from './pid-chain.mjs'
+import { createPidChainCache, createOpencodeChainResolver } from './pid-chain.mjs'
 import { createPermissionStore, elicitationQuestions } from './permission.mjs'
 import { normalizeSoundConfig } from './sound.mjs'
 import { createPiHandler } from './pi-webhook.mjs'
@@ -53,6 +53,7 @@ const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
 const log = (message, data, level = 'info') => send({ v: 1, op: 'log', level, message, data })
 const { loadTitleCache, deriveSessionTitle } = createTitleCache({ cachePath: TITLE_CACHE_PATH, log })
 const { ensurePidChain } = createPidChainCache()
+const { ensureOpencodeChain } = createOpencodeChainResolver()
 
 let config = {
   enabled: true,
@@ -272,6 +273,22 @@ async function handleState(payload, normalized = null) {
       }
     } catch (error) {
       log('pid chain capture error', { sessionId, error: String(error) }, 'warn')
+    }
+  }
+  // OpenCode 插件运行在 serve 进程（父进程已退出），没有 hookPpid。
+  // 从进程快照识别窗口所在的 TUI 进程并爬祖先链，供「前往会话」定位窗口。
+  if (data.agentId === 'opencode' && sessionId && sessionId !== 'unknown') {
+    const key = cacheKey(data.agentId, sessionId)
+    try {
+      const chain = await ensureOpencodeChain(key)
+      if (chain.length) {
+        data.pidChain = chain
+        log('opencode TUI chain captured', { sessionId, chain })
+      } else {
+        log('opencode TUI chain capture failed', { sessionId }, 'warn')
+      }
+    } catch (error) {
+      log('opencode TUI chain capture error', { sessionId, error: String(error) }, 'warn')
     }
   }
   if (event === 'UserPromptSubmit' && sessionId && sessionId !== 'unknown') {

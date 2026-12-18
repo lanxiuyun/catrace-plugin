@@ -7,6 +7,7 @@ import { installKimi, isKimiInstalled, kimiPresent, uninstallKimi } from './hook
 import { installZcode, isZcodeInstalled, uninstallZcode } from './hooks/zcode.mjs'
 import { home } from './hooks/shared.mjs'
 import { installPi, uninstallPi, piStatus } from './pi-config.mjs'
+import { installOpenCode, uninstallOpenCode, opencodeStatus } from './opencode-config.mjs'
 
 export { installClaude, installCodex, installGemini, installKimi, installZcode }
 
@@ -19,6 +20,7 @@ const AGENT_CONFIG_DIRS = {
 
 export function installAgent(agent, scriptPath, options = {}) {
   if (agent === 'pi') return installPi(options)
+  if (agent === 'opencode') return installOpenCode()
   if (agent === 'claude') return installClaude(scriptPath)
   if (agent === 'codex') return installCodex(scriptPath)
   if (agent === 'gemini') return installGemini(scriptPath)
@@ -29,6 +31,7 @@ export function installAgent(agent, scriptPath, options = {}) {
 
 export function uninstallAgent(agent) {
   if (agent === 'pi') return uninstallPi()
+  if (agent === 'opencode') return uninstallOpenCode()
   if (agent === 'claude') return uninstallClaude()
   if (agent === 'codex') return uninstallCodex()
   if (agent === 'gemini') return uninstallGemini()
@@ -39,6 +42,7 @@ export function uninstallAgent(agent) {
 
 export function isInstalled(agent) {
   if (agent === 'pi') return piStatus().installed
+  if (agent === 'opencode') return opencodeStatus().installed
   if (agent === 'claude') return isClaudeInstalled()
   if (agent === 'codex') return isCodexInstalled()
   if (agent === 'gemini') return isGeminiInstalled()
@@ -49,9 +53,10 @@ export function isInstalled(agent) {
 
 export function isAgentPresent(agent) {
   if (agent === 'pi') return piStatus().detected
+  if (agent === 'opencode') return opencodeStatus().detected
   if (agent === 'kimi') return kimiPresent()
   const dir = AGENT_CONFIG_DIRS[agent]
   return dir ? fs.existsSync(dir()) : false
 }
 
-export const AGENTS = ['claude', 'zcode', 'codex', 'gemini', 'kimi', 'pi']
+export const AGENTS = ['claude', 'zcode', 'codex', 'gemini', 'kimi', 'pi', 'opencode']
