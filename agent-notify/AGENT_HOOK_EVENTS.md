@@ -23,6 +23,8 @@ clawd-on-desk 把各 agent 的原生事件名归一化成下面这套共享事�
 
 > 扩展事件（如 `SessionEnd`、`SubagentStart`、`SubagentStop`、`PreCompact`、`PostCompact`）在 Catrace 中通常映射为上面的共享事件，或仅作记录不切换状态。
 
+> Catrace `agent-notify` 当前接入的 Agent 见下方「Catrace agent-notify 当前接入情况」表；OpenCode 的原生事件名（`session.idle` / `message.updated` / `permission.asked` 等）需在插件内映射成这里的共享事件。
+
 ## 各 Agent 支持情况一览
 
 | Agent | 状态事件（共享词汇） | `PermissionRequest` | 接入方式 |
@@ -53,15 +55,17 @@ clawd-on-desk 把各 agent 的原生事件名归一化成下面这套共享事�
 | **WorkBuddy** | `SessionStart`/`SessionEnd`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop`/`Notification`/`PreCompact` | ❌（仅通知） | 命令 hook |
 | **Custom HTTP** | 建议：`SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`SubagentStart`/`PostToolUseFailure`/`Stop`/`Notification`/`SessionEnd` | ❌ | 用户自己 POST `/state` |
 
-## Catrace `agent-notify` 当前接入的 5 个 Agent
+## Catrace `agent-notify` 当前接入情况
 
-| Agent | 已安装状态事件 | `PermissionRequest` | 说明 |
+| Agent | 已安装状态事件 | `PermissionRequest` | 接入方式 / 说明 |
 |---|---|---|---|
-| **Claude Code** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ✅ | 6 个共享状态 + HTTP 权限 hook |
-| **ZCode** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ✅ | 6 个共享状态 + config 权限 hook |
-| **Codex** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop` | ✅ | 5 个状态事件 + command 权限 hook（timeout 600s） |
-| **Gemini** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop`/`Notification` | ❌ | Gemini 原生事件名不同，hook 脚本内做映射 |
-| **Kimi** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ❌ | 旧 Kimi 无原生权限事件；Kimi Code 有，但当前插件未启用 |
+| **Claude Code** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ✅ | 命令 hook，6 个共享状态 + HTTP 权限 hook |
+| **ZCode** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ✅ | 配置文件 hook，6 个共享状态 + config 权限 hook |
+| **Codex** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop` | ✅ | 命令 hook，5 个状态事件 + command 权限 hook（timeout 600s） |
+| **Gemini** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop`/`Notification` | ❌ | 命令 hook，原生事件名不同，hook 脚本内做映射 |
+| **Kimi** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ❌ | 命令 hook（TOML），旧 Kimi 无原生权限事件；Kimi Code 有，但当前插件未启用 |
+| **Pi / pi-web** | 由 `/pi` 路由的 v1 事件映射（`started`→`UserPromptSubmit`、`completed`→`Stop`、`error`→`StopFailure`、`tool_error`→`PostToolUseFailure`） | ❌ | 进程内扩展 + Webhook；仅状态提醒，无远程审批 |
+| **OpenCode** | `session.created`→`SessionStart`；开始任务 `message.updated`(V1) / `session.execution.started`(V2)→`UserPromptSubmit`；完成 `session.idle`(V1) / `session.execution.succeeded`(V2)→`Stop`；失败 `session.error`(V1) / `session.execution.failed`(V2)→`StopFailure`；`form.created`(V2)→`Notification` | ❌（仅提醒） | 进程内插件，POST `/state`；V2 字段在 `data`、V1 在 `properties`，cwd 取 `event.location.directory`；**V2 不发送 `session.idle`**，完成必须映射 `execution.succeeded`；`permission.asked`→`PermissionRequest` 仅弹卡 |
 
 ## 关键结论
 

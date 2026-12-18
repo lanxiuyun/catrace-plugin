@@ -5,7 +5,7 @@
 - `POST /state`：会话状态 → 右下角小窗
 - `POST /permission`：阻塞式权限审批（Claude http hook）
 
-设置里可给 Claude / ZCode / Codex / Gemini / Kimi 安装 hook，并配置 Pi / pi-web 的 Webhook 扩展。默认关闭。启用 = 信任本目录代码（含 sidecar）。需要本机 Node.js；Pi 扩展要求其宿主运行环境支持 Node.js ≥ 22.18。
+设置里可给 Claude / ZCode / Codex / Gemini / Kimi 安装 hook，配置 Pi / pi-web 的 Webhook 扩展，并为 OpenCode 写入进程内插件。默认关闭。启用 = 信任本目录代码（含 sidecar）。需要本机 Node.js；Pi 扩展要求其宿主运行环境支持 Node.js ≥ 22.18。
 
 ## Pi / pi-web
 
@@ -23,6 +23,16 @@
 pi-webhook 0.1.2 或更新版本会发送会话名称和跳转元数据，卡片显示 `Pi · 会话名称`，未命名显示 `Pi · 未命名会话`。默认会发送会话名称和跳转元数据，请避免在名称中放秘密。网页来源通过 pi-web 官方运行记录精确匹配服务 PID 后识别，点击「前往会话」由 Toast 直接使用宿主 `plugin.shell.openExternal` 在系统浏览器打开会话链接（可能新开标签页，不走只限设置页的 sidecar RPC）；未匹配时按终端 Pi 尝试捕获父进程链定位窗口，不保证终端标签页、分屏或远程进程定位。旧发送端不带跳转信息时仍无法跳转，仅更新 Catrace 不够。自动生成的会话名称可能晚于首次完成通知。
 
 鉴权文件位于插件 `runtime/cache/pi-webhook.token`，不要分享它或带凭据的 `webhook.json`/备份。插件目录若被完整替换导致凭据丢失，请重新安装 Pi Hook 同步新凭据。新接收服务启动失败不影响旧 23456 端口的 Agent Hook。
+
+## OpenCode
+
+OpenCode 用进程内插件而非配置文件 hook。在设置的「Agent 联动」找到 OpenCode，点击「安装 Hook」会把一个自包含的 `catrace-agent-notify.js` 写入 OpenCode 全局插件目录 `<配置目录>/plugins/`；OpenCode **重启后**才会加载。无需 npm install，也不新增监听端口。
+
+- 检测目录为 `~/.config/opencode`（也可用 **Catrace 进程继承的** `OPENCODE_CONFIG_DIR` 覆盖），另外检查 `~/.opencode` 是否存在；未检测到配置目录时设置页只标记、不提供安装。
+- 插件把 `session.created`→`SessionStart`、开始本轮任务（V1 `message.updated` 用户消息 / V2 `session.execution.started`）→`UserPromptSubmit`、完成（V1 `session.idle` / V2 `session.execution.succeeded`）→`Stop`、失败（V1 `session.error` / V2 `session.execution.failed`）→`StopFailure`、`permission.asked`→`PermissionRequest`、V2 `form.created`→`Notification`（等待回答），POST 到复用现有服务的 `/state`（body 带 `agentId:'opencode'`）。V2 事件的字段在 `event.data`（V1 在 `properties`），cwd 还会从 `event.location.directory` 取；额度耗尽/API 失败会带上 `error.message` 弹 error 级卡片。注意：**V2 运行时并不发送 schema 里声明的 `session.idle`**，完成只走 `execution.succeeded`（失败走 `execution.failed`，中断 `execution.interrupted` 不通知）。工具调用事件不通知。「事件通知策略」和其他 Agent 共用，改动立即生效。
+- **权限仅状态提醒**：`permission.asked` 弹「需要你批准」卡片，没有允许/拒绝按钮，需回 OpenCode 终端确认；不走阻塞式 `/permission`，也不改 `permission.mjs` 的审批链路。
+- 单个插件文件同时兼容 OpenCode V1（命名导出 / `server()`）与 V2（`id`/`setup()` + `ctx.event.subscribe`）。若某个版本对插件格式有额外校验，以 OpenCode 启动日志为准。
+- 安装前若目标文件已存在且不是本插件写入的（无 `catrace-agent-notify:managed` 标记），会拒绝覆盖；更新前留 `.catrace.bak`。卸载只删带该标记的自身文件。端口沿用 `CATRACE_AGENT_NOTIFY_PORT`，修改后需重新安装以更新插件内的端口。
 
 ## 验证
 
@@ -47,6 +57,7 @@ node --test agent-notify/runtime/*.test.mjs
 - `runtime/pi-package.mjs`：npm 可用性检测（仅 npm 安装，无备用下载）
 - `runtime/pi-webhook.mjs`：共享 HTTP 服务的 `/pi` 路由处理、鉴权、请求限制与协议适配；不创建服务器
 - `runtime/pi-navigation.mjs`：网页会话链接/终端 PID 校验
+- `runtime/opencode-config.mjs`：OpenCode 插件安装/卸载/检测，生成 V1+V2 双兼容的自包含插件源码并 POST `/state`
 - `runtime/hook.cjs`：Agent 侧 hook 脚本
 - `runtime/sound.mjs`：提示音模式解析
 - `assets/agent-notify.wav`：内置提示音
