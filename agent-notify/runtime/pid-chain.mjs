@@ -80,7 +80,7 @@ export function parseOpencodeSnapshot(text) {
 export function selectOpencodeTuiChain(processes) {
   const rows = Array.isArray(processes) ? processes : []
   const parents = new Map(rows.map((row) => [row.p, row.q]))
-  const isTui = (row) => /(^|[\\/])opencode\.exe$/i.test(row.n) && !/\bserve\b/i.test(row.c)
+  const isTui = (row) => /(^|[\\/])opencode(\.exe)?$/i.test(row.n) && !/\bserve\b/i.test(row.c)
   const tui = rows
     .filter(isTui)
     .sort((a, b) => b.p - a.p)[0]
@@ -96,6 +96,23 @@ export function selectOpencodeTuiChain(processes) {
   return chain
 }
 
+export function unixOpencodeSnapshotArgs() {
+  return ['-axo', 'pid=,ppid=,comm=,args=']
+}
+
+/** Parse macOS/Linux `ps -axo pid=,ppid=,comm=,args=` output into snapshot rows. */
+export function parseUnixOpencodeSnapshot(text) {
+  const rows = []
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line)
+    if (!match) continue
+    const pid = Number(match[1])
+    if (!Number.isFinite(pid) || pid <= 1) continue
+    rows.push({ p: pid, q: Number(match[2]) || 0, n: match[3] || '', c: match[4] || '' })
+  }
+  return rows
+}
+
 export function opencodeSnapshotScript() {
   return [
     '-NoProfile', '-NonInteractive', '-Command',
@@ -107,9 +124,13 @@ export function opencodeSnapshotScript() {
 
 /** Capture the window-bearing TUI ancestor chain for OpenCode. Best-effort. */
 export async function captureOpencodeTuiChain() {
-  if (process.platform !== 'win32') return []
-  const stdout = await execFileText('powershell.exe', opencodeSnapshotScript(), PID_CHAIN_SNAPSHOT_TIMEOUT_MS)
-  return selectOpencodeTuiChain(parseOpencodeSnapshot(stdout))
+  if (process.platform === 'win32') {
+    const stdout = await execFileText('powershell.exe', opencodeSnapshotScript(), PID_CHAIN_SNAPSHOT_TIMEOUT_MS)
+    return selectOpencodeTuiChain(parseOpencodeSnapshot(stdout))
+  }
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return []
+  const stdout = await execFileText('ps', unixOpencodeSnapshotArgs(), PID_CHAIN_SNAPSHOT_TIMEOUT_MS)
+  return selectOpencodeTuiChain(parseUnixOpencodeSnapshot(stdout))
 }
 
 export function createOpencodeChainResolver() {

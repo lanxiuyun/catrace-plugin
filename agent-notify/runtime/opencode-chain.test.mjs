@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   parseOpencodeSnapshot,
+  parseUnixOpencodeSnapshot,
   selectOpencodeTuiChain,
   opencodeSnapshotScript,
+  unixOpencodeSnapshotArgs,
 } from './pid-chain.mjs'
 
 const snapshot = [
@@ -62,4 +64,23 @@ test('opencodeSnapshotScript emits a single powershell command with JSON output'
   assert.match(args[3], /Get-CimInstance Win32_Process/)
   assert.match(args[3], /CommandLine/)
   assert.match(args[3], /ConvertTo-Json/)
+})
+
+test('parses macOS/Linux ps snapshots and recognizes TUI without serve', () => {
+  const text = [
+    '  5400     1 opencode /usr/local/bin/opencode serve',
+    '  6980  5788 opencode /opt/opencode/bin/opencode',
+    '  5788  1392 zsh -zsh',
+    '  1392   900 Terminal /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal',
+    '  9028  4092 opencode /usr/bin/opencode',
+    '  4092  1392 bash -bash',
+  ].join('\n')
+  const rows = parseUnixOpencodeSnapshot(text)
+  assert.equal(rows.length, 6)
+  assert.equal(rows[1].p, 6980)
+  assert.equal(rows[1].q, 5788)
+  // 多 TUI 时仍按 pid 最大（最近启动）选择，并排除 serve。
+  assert.deepEqual(selectOpencodeTuiChain(rows), [9028, 4092, 1392, 900])
+  assert.deepEqual(unixOpencodeSnapshotArgs(), ['-axo', 'pid=,ppid=,comm=,args='])
+  assert.deepEqual(parseUnixOpencodeSnapshot(''), [])
 })

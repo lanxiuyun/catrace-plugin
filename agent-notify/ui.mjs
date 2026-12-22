@@ -661,7 +661,9 @@ export default function AgentNotifyCard({ event = {}, isHovered = false, totalMs
         if(!chain.length) throw new Error('没有可定位的终端进程')
         const port=p.focusPort
         if(!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('无效的窗口定位端口')
-        const response=await plugin.http.get(`http://127.0.0.1:${port}/focus?pids=${encodeURIComponent(chain.join(','))}`)
+        const title = String(entry.sessionTitle || '').trim()
+        const query = `pids=${encodeURIComponent(chain.join(','))}${title ? `&title=${encodeURIComponent(title)}` : ''}`
+        const response=await plugin.http.get(`http://127.0.0.1:${port}/focus?${query}`)
         if(response?.status !== 200 || JSON.parse(response.body).ok !== true) throw new Error('未能定位窗口')
       }
       if(alive.current) onClose?.()
