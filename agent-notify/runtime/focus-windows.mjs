@@ -68,9 +68,10 @@ function execFileText(file, args, timeoutMs) {
   })
 }
 
-export function buildWindowsFocusScript(pidChain) {
+export function buildWindowsFocusScript(pidChain, title = '') {
   const pids = normalizePidChain(pidChain)
   if (!pids.length) return ''
+  const encodedTitle = Buffer.from(String(title || ''), 'utf8').toString('base64')
   return `
 $source = @'
 using System;
@@ -263,6 +264,26 @@ foreach ($window in $windows) {
     if ($firstRestored -eq [IntPtr]::Zero) { $firstRestored = $window }
   }
 }
+$focusTitle = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedTitle}'))
+if ($firstRestored -ne [IntPtr]::Zero -and $focusTitle) {
+  try {
+    Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+    Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($firstRestored)
+    $tabCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
+    $tabs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCondition)
+    foreach ($tab in $tabs) {
+      try {
+        $name = [string]$tab.Current.Name
+        if ($name -and $name.IndexOf($focusTitle, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+          $selection = $tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+          $selection.Select()
+          break
+        }
+      } catch {}
+    }
+  } catch {}
+}
 if ($firstRestored -ne [IntPtr]::Zero) {
   [CatraceSessionFocus]::TryForeground($firstRestored)
 }
@@ -292,12 +313,12 @@ export function parseWindowsFocusResult(output) {
   }
 }
 
-export async function focusExternalWindow(pidChain) {
+export async function focusExternalWindow(pidChain, title = '') {
   const pids = normalizePidChain(pidChain)
   if (process.platform !== 'win32' || !pids.length) {
     return { ok: false, category: 'none', restored: 0, candidates: 0, inputPids: pids }
   }
-  const script = buildWindowsFocusScript(pids)
+  const script = buildWindowsFocusScript(pids, title)
   const { error, stdout } = await execFileText(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-Command', script],

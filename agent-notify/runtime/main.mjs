@@ -3,7 +3,9 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { AGENTS, installAgent, isAgentPresent, isInstalled, uninstallAgent } from './hooks.mjs'
-import { focusExternalWindow } from './focus-windows.mjs'
+import { focusExternalWindow as focusWindows } from './focus-windows.mjs'
+import { focusExternalWindowMacos } from './focus-macos.mjs'
+import { focusExternalWindowLinux } from './focus-linux.mjs'
 import { publishTestCard } from './preview-cards.mjs'
 import { DEFAULT_MODE, DEDUP_MS, EVENT_BODY, PERM_WAIT_MS, HTTP_PORT } from './constants.mjs'
 import { cacheKey, cardBody, cardTitle, createTitleCache, normalizeHookData } from './hook-data.mjs'
@@ -50,6 +52,13 @@ const PORT = HTTP_PORT
 const TITLE_CACHE_PATH = path.join(__dirname, 'cache', 'session-titles.json')
 
 const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
+
+async function focusExternalWindow(pids, title = '') {
+  if (process.platform === 'win32') return focusWindows(pids, title)
+  if (process.platform === 'darwin') return focusExternalWindowMacos(pids, title)
+  if (process.platform === 'linux') return focusExternalWindowLinux(pids, title)
+  return { ok: false, category: 'none', restored: 0, candidates: 0, inputPids: Array.isArray(pids) ? pids : [] }
+}
 const log = (message, data, level = 'info') => send({ v: 1, op: 'log', level, message, data })
 const { loadTitleCache, deriveSessionTitle } = createTitleCache({ cachePath: TITLE_CACHE_PATH, log })
 const { ensurePidChain } = createPidChainCache()
@@ -386,9 +395,10 @@ function startHttp() {
     if (req.method === 'GET' && url === '/focus') {
       const rawPids = requestUrl.searchParams.get('pids') || ''
       const pids = rawPids.split(',').map((pid) => Number(pid))
-      log('focus http request', { pids }, 'info')
+      const title = requestUrl.searchParams.get('title') || ''
+      log('focus http request', { pids, hasTitle: !!title }, 'info')
       try {
-        const result = await focusExternalWindow(pids)
+        const result = await focusExternalWindow(pids, title)
         log('focus result', result, result.ok ? 'info' : 'warn')
         cors(res, 200, JSON.stringify(result))
       } catch (error) {

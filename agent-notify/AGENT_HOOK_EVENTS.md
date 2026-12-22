@@ -25,6 +25,8 @@ clawd-on-desk 把各 agent 的原生事件名归一化成下面这套共享事�
 
 > Catrace `agent-notify` 当前接入的 Agent 见下方「Catrace agent-notify 当前接入情况」表；OpenCode 的原生事件名（`session.idle` / `message.updated` / `permission.asked` 等）需在插件内映射成这里的共享事件。
 
+> Catrace `agent-notify` 当前接入的 Agent 见下方「Catrace agent-notify 当前接入情况」表；OpenCode 的原生事件名（`session.idle` / `message.updated` / `permission.asked` 等）需在插件内映射成这里的共享事件。
+
 ## 各 Agent 支持情况一览
 
 | Agent | 状态事件（共享词汇） | `PermissionRequest` | 接入方式 |
@@ -56,7 +58,9 @@ clawd-on-desk 把各 agent 的原生事件名归一化成下面这套共享事�
 | **Custom HTTP** | 建议：`SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`SubagentStart`/`PostToolUseFailure`/`Stop`/`Notification`/`SessionEnd` | ❌ | 用户自己 POST `/state` |
 
 ## Catrace `agent-notify` 当前接入情况
+## Catrace `agent-notify` 当前接入情况
 
+| Agent | 已安装状态事件 | `PermissionRequest` | 接入方式 / 说明 |
 | Agent | 已安装状态事件 | `PermissionRequest` | 接入方式 / 说明 |
 |---|---|---|---|
 | **Claude Code** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ✅ | 命令 hook，6 个共享状态 + HTTP 权限 hook |
@@ -65,7 +69,7 @@ clawd-on-desk 把各 agent 的原生事件名归一化成下面这套共享事�
 | **Gemini** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`Stop`/`Notification` | ❌ | 命令 hook，原生事件名不同，hook 脚本内做映射 |
 | **Kimi** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ❌ | 命令 hook（TOML），旧 Kimi 无原生权限事件；Kimi Code 有，但当前插件未启用 |
 | **Pi / pi-web** | 由 `/pi` 路由的 v1 事件映射（`started`→`UserPromptSubmit`、`completed`→`Stop`、`error`→`StopFailure`、`tool_error`→`PostToolUseFailure`） | ❌ | 进程内扩展 + Webhook；仅状态提醒，无远程审批 |
-| **OpenCode** | `session.created`→`SessionStart`；开始任务 `message.updated`(V1) / `session.execution.started`(V2)→`UserPromptSubmit`；完成 `session.idle`(V1) / `session.execution.succeeded`(V2)→`Stop`；失败 `session.error`(V1) / `session.execution.failed`(V2)→`StopFailure`；`form.created`(V2)→`Notification` | ❌（仅提醒） | 进程内插件，POST `/state`；V2 字段在 `data`、V1 在 `properties`，cwd 取 `event.location.directory`；**V2 不发送 `session.idle`**，完成必须映射 `execution.succeeded`；`permission.asked`→`PermissionRequest` 仅弹卡 |
+| **OpenCode** | `session.created`→`SessionStart`；开始任务 `message.updated`(V1) / `session.execution.started`(V2)→`UserPromptSubmit`；完成 `session.idle`(V1) / `session.execution.succeeded`(V2)→`Stop`；失败 `session.error`(V1) / `session.execution.failed`(V2)→`StopFailure`；`form.created`(V2)→`Notification` | ❌（仅提醒） | 进程内插件，POST `/state`；V2 字段在 `data`、V1 在 `properties`，cwd 取 `event.location.directory`；**V2 不发送 `session.idle`**，完成必须映射 `execution.succeeded`；`permission.asked`→`PermissionRequest` 仅弹卡；child session（带 `parentID`）的启动/思考/完成/失败不通知，父会话有直接子会话运行时的等待期 `execution.succeeded` 不通知，最终完成只报一次；`session.created`/`session.updated`/`session.renamed` 缓存标题和目录并回填后续事件；前台静默按活动标签标题匹配本会话，多标签页不串（Windows PowerShell/UIA，macOS osascript/lsappinfo，Linux X11 xdotool/xprop，其他情况 fail-open）；`/focus` 带 `title`：Windows 通过 UI Automation 选中对应 Windows Terminal 标签页，macOS 用 AppleScript 激活应用并尝试选 Terminal 标签，Linux X11 用 wmctrl/xdotool 激活窗口 |
 
 ## 关键结论
 

@@ -6,6 +6,7 @@
 - `POST /permission`：阻塞式权限审批（Claude http hook）
 
 设置里可给 Claude / ZCode / Codex / Gemini / Kimi 安装 hook，配置 Pi / pi-web 的 Webhook 扩展，并为 OpenCode 写入进程内插件。默认关闭。启用 = 信任本目录代码（含 sidecar）。需要本机 Node.js；Pi 扩展要求其宿主运行环境支持 Node.js ≥ 22.18。
+设置里可给 Claude / ZCode / Codex / Gemini / Kimi 安装 hook，配置 Pi / pi-web 的 Webhook 扩展，并为 OpenCode 写入进程内插件。默认关闭。启用 = 信任本目录代码（含 sidecar）。需要本机 Node.js；Pi 扩展要求其宿主运行环境支持 Node.js ≥ 22.18。
 
 ## Pi / pi-web
 
@@ -30,6 +31,16 @@ OpenCode 用进程内插件而非配置文件 hook。在设置的「Agent 联动
 
 - 检测目录为 `~/.config/opencode`（也可用 **Catrace 进程继承的** `OPENCODE_CONFIG_DIR` 覆盖），另外检查 `~/.opencode` 是否存在；未检测到配置目录时设置页只标记、不提供安装。
 - 插件把 `session.created`→`SessionStart`、开始本轮任务（V1 `message.updated` 用户消息 / V2 `session.execution.started`）→`UserPromptSubmit`、完成（V1 `session.idle` / V2 `session.execution.succeeded`）→`Stop`、失败（V1 `session.error` / V2 `session.execution.failed`）→`StopFailure`、`permission.asked`→`PermissionRequest`、V2 `form.created`→`Notification`（等待回答），POST 到复用现有服务的 `/state`（body 带 `agentId:'opencode'`）。V2 事件的字段在 `event.data`（V1 在 `properties`），cwd 还会从 `event.location.directory` 取；额度耗尽/API 失败会带上 `error.message` 弹 error 级卡片。注意：**V2 运行时并不发送 schema 里声明的 `session.idle`**，完成只走 `execution.succeeded`（失败走 `execution.failed`，中断 `execution.interrupted` 不通知）。工具调用事件不通知。「事件通知策略」和其他 Agent 共用，改动立即生效。
+- **后台子代理去重**：OpenCode V2 的后台任务/子代理是带 `parentID` 的 child session。插件跟踪子会话血缘和运行状态：子会话的会话开始、开始思考、完成、失败不通知，避免与父会话唤醒后的完成重复；父会话在有直接子会话运行时的 `session.execution.succeeded` 视为等待期假完成，不上报，等子任务结束、父会话最终完成时只提示一次。若所有直接子会话结束后 5 秒内父会话没有发出新的完成事件，插件会补发一次延迟的完成通知，避免一直收不到通知。子会话的权限请求和问答仍正常通知。
+- **会话标题与目录跟踪**：从 `session.created` / `session.updated` / `session.renamed` 和事件 `location.directory` 缓存会话标题与目录；插件 `setup` 时异步用 `ctx.session.list` 预加载已有会话信息，缺失元数据的事件只异步触发 `ctx.session.get` 补全、不阻塞当前通知（避免 OpenCode 结束中会话读取挂起导致后续通知丢失），后续事件即使不带 `location` 也沿用该会话的缓存，不退回当前插件实例的 `ctx.location`，避免多 OpenCode 项目/并行会话时卡片目录或标题串错。
+- **前台静默**：事件到达时检测 OpenCode TUI 所在终端窗口是否在前台，并通过活动标签/窗口标题匹配当前 Session 标题；只有前台确实对应本会话时才不 POST `/state`。Windows 使用 PowerShell + UI Automation 活动标签标题；macOS 使用 `osascript`/`lsappinfo` + `ps`；Linux X11 使用 `xdotool`/`xprop` + `ps`，无 `DISPLAY` 的 Wayland 或工具缺失时按未确定处理。多个 OpenCode 标签页/窗口并存时不会因另一个 OpenCode 在前台而吞掉后台会话通知；无法匹配标题或检测失败时照常通知。
+
+### macOS / Linux 支持
+
+- **通用通知链路**：sidecar HTTP、权限审批、事件归一化、标题缓存、Hook 安装器（Claude / Codex / Gemini / Kimi / ZCode）、Pi / pi-web 与 OpenCode 事件上报均使用 Node 标准 API，可在 macOS / Linux 运行；提示音由宿主 `plugin.audio.play` 决定。
+- **前往会话**：Windows 保留窗口枚举 + Windows Terminal UI Automation 标签选择；macOS 新增 `focus-macos.mjs`（`ps` 找终端进程 + AppleScript 激活，Terminal 按标题选标签）；Linux X11 新增 `focus-linux.mjs`（`wmctrl -lpG` / `xdotool` 查找 PID/标题并激活窗口）。Wayland 无 `DISPLAY` 或缺少工具时返回失败，UI 显示“未能定位窗口”。
+- **OpenCode TUI 进程链**：macOS / Linux 通过 `ps -axo pid=,ppid=,comm=,args=` 识别命令行不含 `serve` 的 `opencode` 进程并爬祖先链。
+- **限制**：macOS / Linux 的终端标签页切换受各终端脚本能力限制（目前 Terminal.app 尽量按标题选标签，其他终端只激活窗口）；Wayland / 缺少系统工具时前台静默可能退化为始终通知。跨平台逻辑用 Node 单测覆盖解析与脚本构建，仍需各系统实机验证。
 - **权限仅状态提醒**：`permission.asked` 弹「需要你批准」卡片，没有允许/拒绝按钮，需回 OpenCode 终端确认；不走阻塞式 `/permission`，也不改 `permission.mjs` 的审批链路。
 - 单个插件文件同时兼容 OpenCode V1（命名导出 / `server()`）与 V2（`id`/`setup()` + `ctx.event.subscribe`）。若某个版本对插件格式有额外校验，以 OpenCode 启动日志为准。
 - 安装前若目标文件已存在且不是本插件写入的（无 `catrace-agent-notify:managed` 标记），会拒绝覆盖；更新前留 `.catrace.bak`。卸载只删带该标记的自身文件。端口沿用 `CATRACE_AGENT_NOTIFY_PORT`，修改后需重新安装以更新插件内的端口。
@@ -51,7 +62,8 @@ node --test agent-notify/runtime/*.test.mjs
 - `runtime/hook-data.mjs`：hook JSON → CatraceHookData
 - `runtime/pid-chain.mjs`：会话进程链捕获
 - `runtime/permission.mjs`：权限审批 / elicitation
-- `runtime/focus-windows.mjs`：前往会话窗口聚焦
+- `runtime/focus-windows.mjs`：Windows 前往会话窗口聚焦
+- `runtime/focus-macos.mjs` / `runtime/focus-linux.mjs`：macOS AppleScript / Linux X11 前往会话窗口聚焦
 - `runtime/hooks/`：各 Agent 的 hook 安装器
 - `runtime/pi-config.mjs`：Pi 配置合并、备份、凭据及订阅
 - `runtime/pi-package.mjs`：npm 可用性检测（仅 npm 安装，无备用下载）
