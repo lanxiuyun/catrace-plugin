@@ -9,6 +9,7 @@
 - `agent-notify/runtime/main.mjs` — sidecar 编排：HTTP `/state` `/permission` `/focus` `/permission-decide`、sticky
 - `agent-notify/runtime/hook-data.mjs` — hook JSON 归一化与会话标题缓存
 - `agent-notify/runtime/pid-chain.mjs` — 会话进程链捕获；OpenCode 走 TUI 进程识别（命令行不含 `serve`）爬祖先链
+- `agent-notify/runtime/pid-chain.mjs` — 会话进程链捕获；OpenCode 走 TUI 进程识别（命令行不含 `serve`）爬祖先链
 - `agent-notify/runtime/permission.mjs` — 权限审批 / elicitation
 - `agent-notify/runtime/focus-windows.mjs` — Windows 前往会话（按会话标题通过 UI Automation 选中 Windows Terminal 标签页）
 - `agent-notify/runtime/focus-macos.mjs` — macOS 前往会话（ps 找终端进程 + AppleScript 激活/选标签）

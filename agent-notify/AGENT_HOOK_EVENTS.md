@@ -25,6 +25,8 @@ clawd-on-desk 把各 agent 的原生事件名归一化成下面这套共享事�
 
 > Catrace `agent-notify` 当前接入的 Agent 见下方「Catrace agent-notify 当前接入情况」表；OpenCode 的原生事件名（`session.idle` / `message.updated` / `permission.asked` 等）需在插件内映射成这里的共享事件。
 
+> Catrace `agent-notify` 当前接入的 Agent 见下方「Catrace agent-notify 当前接入情况」表；OpenCode 的原生事件名（`session.idle` / `message.updated` / `permission.asked` 等）需在插件内映射成这里的共享事件。
+
 ## 各 Agent 支持情况一览
 
 | Agent | 状态事件（共享词汇） | `PermissionRequest` | 接入方式 |
@@ -56,7 +58,9 @@ clawd-on-desk 把各 agent 的原生事件名归一化成下面这套共享事�
 | **Custom HTTP** | 建议：`SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`SubagentStart`/`PostToolUseFailure`/`Stop`/`Notification`/`SessionEnd` | ❌ | 用户自己 POST `/state` |
 
 ## Catrace `agent-notify` 当前接入情况
+## Catrace `agent-notify` 当前接入情况
 
+| Agent | 已安装状态事件 | `PermissionRequest` | 接入方式 / 说明 |
 | Agent | 已安装状态事件 | `PermissionRequest` | 接入方式 / 说明 |
 |---|---|---|---|
 | **Claude Code** | `SessionStart`/`UserPromptSubmit`/`PreToolUse`/`PostToolUse`/`PostToolUseFailure`/`Stop` | ✅ | 命令 hook，6 个共享状态 + HTTP 权限 hook |

@@ -6,6 +6,7 @@
 - `POST /permission`：阻塞式权限审批（Claude http hook）
 
 设置里可给 Claude / ZCode / Codex / Gemini / Kimi 安装 hook，配置 Pi / pi-web 的 Webhook 扩展，并为 OpenCode 写入进程内插件。默认关闭。启用 = 信任本目录代码（含 sidecar）。需要本机 Node.js；Pi 扩展要求其宿主运行环境支持 Node.js ≥ 22.18。
+设置里可给 Claude / ZCode / Codex / Gemini / Kimi 安装 hook，配置 Pi / pi-web 的 Webhook 扩展，并为 OpenCode 写入进程内插件。默认关闭。启用 = 信任本目录代码（含 sidecar）。需要本机 Node.js；Pi 扩展要求其宿主运行环境支持 Node.js ≥ 22.18。
 
 ## Pi / pi-web
 
