@@ -11,13 +11,14 @@ const {
   NumberFieldDecrementButton, NumberFieldGroup, NumberFieldIncrementButton, NumberFieldInput, NumberFieldRoot,
   SliderFill, SliderRoot, SliderThumb, SliderTrack,
   SwitchContent, SwitchControl, SwitchRoot, SwitchThumb, TextArea,
-  ToggleButton, ToggleButtonGroup, ToggleButtonGroupSeparator,
+  Toast, ToastQueue, ToggleButton, ToggleButtonGroup, ToggleButtonGroupSeparator,
 } = HeroUI
 if (typeof h !== 'function' || !Button || !CardRoot || !Chip || !Input || !NumberFieldRoot
-  || !SwitchRoot || !SliderRoot || !TextArea || !ToggleButtonGroup || !AlertRoot || !AlertDialogBackdrop) {
+  || !SwitchRoot || !SliderRoot || !TextArea || !ToggleButtonGroup || !AlertRoot || !AlertDialogBackdrop || !Toast?.Provider || !ToastQueue) {
   throw new Error('Catrace React/HeroUI runtime missing')
 }
 if (!SettingsCard || !SettingsCardRow) throw new Error('Catrace settings UI runtime missing')
+const feedbackQueue = new ToastQueue({ maxVisibleToasts: 3 })
 const MAX_RULES = 20
 const MAX_DAILY_TIMES = 8
 const MIN_INTERVAL = 1
@@ -26,7 +27,7 @@ const MIN_CARD_SEC = 3
 const MAX_CARD_SEC = 600
 const DEFAULT_CARD_SEC = 8
 const CSS = `
-.timer-settings{width:100%;min-width:0;display:flex;flex-direction:column;gap:1.25rem}
+.timer-settings{width:100%;min-width:0;display:flex;flex-direction:column;gap:1.25rem;font-family:var(--ct-font-sans),'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif}
 .timer-settings__head{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
 .timer-settings__heading-row{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .timer-settings__heading{margin:0;font-size:.875rem;font-weight:700;line-height:1.4}
@@ -43,21 +44,21 @@ const CSS = `
 .timer-rule.is-off:not(.is-editing) .timer-rule__actions > .button:hover{opacity:.85}
 .timer-rule__head{display:flex;flex-direction:row;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
 .timer-rule__title-row{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;min-width:0}
-.timer-rule__title{margin:0;font-size:.875rem;font-weight:600;line-height:1.4}
+.timer-rule__title{margin:0;font-size:.875rem;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.timer-rule__status{margin:0;font-size:.75rem;line-height:1.5;color:var(--ct-text-muted);font-variant-numeric:tabular-nums}
 .timer-rule__actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .timer-rule__content{min-width:0}
 .timer-rule__body{margin:0;font-size:.8125rem;line-height:1.5;color:var(--ct-text-muted);white-space:pre-wrap;overflow-wrap:anywhere}
 .timer-editor{display:flex;flex-direction:column;gap:.875rem;padding-top:.75rem;border-top:1px solid var(--ct-border);min-width:0}
 .timer-editor__foot{display:flex;justify-content:flex-end;gap:.5rem;padding-top:.25rem}
 .timer-control{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;flex-wrap:wrap;min-width:0}
-.timer-times{display:flex;flex-direction:column;gap:.5rem;width:100%;min-width:0}
 .timer-chips{display:flex;align-items:center;gap:.375rem;flex-wrap:wrap;min-width:0}
-.timer-time-add{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;align-self:flex-start;max-width:100%}
-.timer-chip-remove{width:1rem;height:1rem;min-width:1rem;min-height:1rem;margin:0;padding:0;border-radius:999px;color:inherit;line-height:1}
+.timer-clock{width:8rem;max-width:100%;font-variant-numeric:tabular-nums}
+.timer-once{max-width:100%;font-variant-numeric:tabular-nums}
+.timer-chip-remove{width:1rem;height:1rem;min-width:1rem;min-height:1rem;margin:0;padding:0;border-radius:1rem;color:inherit;line-height:1}
 .timer-chip-remove:hover{background:var(--ct-surface-2);color:var(--ct-text)}
 .timer-unit{font-size:.75rem;color:var(--ct-text-muted);white-space:nowrap}
 .timer-num{width:9rem;max-width:100%}
-.timer-num--time{width:7.5rem}
 .timer-input{width:100%;min-width:0}
 .timer-color-input{-webkit-appearance:none;appearance:none;width:2.25rem;height:2rem;padding:.1875rem;border:1px solid var(--ct-border);border-radius:.5rem;background:var(--ct-surface);cursor:pointer}
 .timer-color-input::-webkit-color-swatch-wrapper{padding:0}
@@ -68,16 +69,11 @@ const CSS = `
 .timer-audio{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;width:100%}
 .timer-audio__input{flex:1 1 12rem;min-width:8rem}
 .timer-logs{display:flex;flex-direction:column;gap:.25rem;min-width:0}
-.timer-logs__bar{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding-bottom:.25rem}
-.timer-logs__title{font-size:.75rem;color:var(--ct-text-muted)}
 .timer-log-list{max-height:8.5rem;overflow:auto;display:flex;flex-direction:column}
 .timer-log-item{display:flex;gap:.5rem;font-size:.75rem;line-height:1.5;padding:.375rem 0;border-top:1px solid var(--ct-border)}
 .timer-log-item:first-child{border-top:0}
-.timer-log-time{flex-shrink:0;color:var(--ct-text-muted);font-variant-numeric:tabular-nums}
-.timer-log-text{overflow-wrap:anywhere}
-.timer-log-item.is-err{color:var(--ct-error-strong)}
-.timer-log-item.is-warn{color:var(--ct-warning-strong)}
-.timer-log-item.is-ok{color:var(--ct-success-strong)}
+.timer-log-time{flex-shrink:0;color:var(--ct-text-muted);font-family:Consolas,var(--ct-font-mono),monospace;font-variant-numeric:tabular-nums slashed-zero}
+.timer-log-text{overflow-wrap:anywhere;flex:1}
 .timer-log-empty{font-size:.75rem;color:var(--ct-text-muted)}
 .timer-confirm-desc{margin:0;font-size:.8125rem;line-height:1.5;color:var(--ct-text-muted)}
 `
@@ -124,12 +120,23 @@ function newRuleId() {
 }
 
 function normalizeMode(mode) {
-  if (mode === 'daily') return 'daily'
-  return 'interval'
+  return ['fixed', 'daily', 'once'].includes(mode) ? mode : 'interval'
 }
 
-function wantsResetOnRest(r) {
-  return !!(r && r.reset_on_rest)
+function dateInputValue(seconds) {
+  if (!seconds) return ''
+  const date = new Date(seconds * 1000)
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+function inWindow(time, start, end) {
+  if (!start || !end) return true
+  return start < end ? time >= start && time < end : time >= start || time < end
+}
+
+function scheduleKey(rule) {
+  return JSON.stringify([rule.mode, rule.interval_minutes, rule.daily_times, rule.once_at, rule.wait_active,
+    rule.reset_on_rest, rule.weekdays_only, rule.start_time, rule.end_time, rule.sticky])
 }
 
 const BUILTIN_EYE_ID = '__builtin_eye__'
@@ -179,6 +186,12 @@ function createRule(partial = {}) {
     title: '',
     body: '',
     mode: 'interval',
+    started_at: 0,
+    once_at: 0,
+    weekdays_only: false,
+    start_time: '',
+    end_time: '',
+    wait_active: false,
     interval_minutes: 60,
     reset_on_rest: false,
     sticky: false,
@@ -248,18 +261,26 @@ function portableSettings(settings) {
     enabled: settings.enabled !== false,
     rules: (settings.rules || []).slice(0, MAX_RULES).map((r) => {
       const eye = isEyeRule(r)
+      const mode = eye ? EYE_FIXED.mode : normalizeMode(r.mode)
+      const windowed = mode !== 'once' && r.start_time && r.end_time
       return {
         id: eye ? BUILTIN_EYE_ID : r.id || newRuleId(),
         enabled: r.enabled !== false,
         title: eye ? EYE_FIXED.title : r.title || '',
         body: r.body || '',
-        mode: eye ? EYE_FIXED.mode : normalizeMode(r.mode),
+        mode,
+        started_at: Number(r.started_at) || 0,
+        once_at: mode === 'once' ? Number(r.once_at) || 0 : 0,
+        weekdays_only: mode !== 'once' && !!r.weekdays_only,
+        start_time: windowed ? normalizeHhmm(r.start_time) || '' : '',
+        end_time: windowed ? normalizeHhmm(r.end_time) || '' : '',
+        wait_active: mode === 'daily' && !!r.wait_active,
         interval_minutes: clamp(
           eye ? (r.interval_minutes || EYE_FIXED.interval_minutes) : (r.interval_minutes || 60),
           MIN_INTERVAL,
           MAX_INTERVAL,
         ),
-        reset_on_rest: eye ? EYE_FIXED.reset_on_rest : wantsResetOnRest(r),
+        reset_on_rest: eye || (mode === 'interval' && !!r.reset_on_rest),
         sticky: !!r.sticky,
         card_duration_sec: clamp(r.card_duration_sec || DEFAULT_CARD_SEC, MIN_CARD_SEC, MAX_CARD_SEC),
         daily_times: eye
@@ -335,9 +356,10 @@ function compareRules(a, b) {
   if (ae !== be) return be - ae
 
   // 2) interval before daily
-  const am = normalizeMode(a.mode) === 'daily' ? 1 : 0
-  const bm = normalizeMode(b.mode) === 'daily' ? 1 : 0
+  const am = a.mode === 'once' ? 2 : a.mode === 'daily' ? 1 : 0
+  const bm = b.mode === 'once' ? 2 : b.mode === 'daily' ? 1 : 0
   if (am !== bm) return am - bm
+  if (am === 2) return a.once_at - b.once_at
 
   // 3) interval: by minutes asc; daily: by earliest time asc
   if (am === 0) {
@@ -359,15 +381,14 @@ function ruleMetaParts(rule) {
     ? '卡片常驻'
     : `停留 ${clamp(rule.card_duration_sec || DEFAULT_CARD_SEC, MIN_CARD_SEC, MAX_CARD_SEC)}s`
   let schedule = { kind: 'interval', label: '未设置时间点' }
-  if (rule.mode === 'interval') {
-    schedule = { kind: 'interval', label: `每 ${rule.interval_minutes} 分钟` }
+  if (rule.mode === 'once') {
+    schedule = { kind: 'once', label: `一次 · ${dateInputValue(rule.once_at).replace('T', ' ')}` }
+  } else if (rule.mode !== 'daily') {
+    schedule = { kind: rule.mode, label: `${rule.mode === 'fixed' ? '每隔' : '活跃满'} ${rule.interval_minutes} 分钟` }
   } else if (rule.daily_times && rule.daily_times.length) {
     schedule = {
       kind: 'daily',
-      label:
-        rule.daily_times.length === 1
-          ? `定点 ${rule.daily_times[0]}`
-          : `定点 ${rule.daily_times.join(', ')}`,
+      label: rule.daily_times.length > 2 ? `定点 ${rule.daily_times.length} 次` : `定点 ${rule.daily_times.join('、')}`,
     }
   } else {
     schedule = { kind: 'daily', label: '未设置时间点' }
@@ -379,6 +400,30 @@ function ruleMetaParts(rule) {
   }
 }
 
+function ruleStatus(rule, state) {
+  if (!state || state.started_at !== rule.started_at || state.mode !== rule.mode) return '等待调度同步（约 1 分钟内）'
+  if (state.status === 'error') return '发送失败，将重试'
+  if (state.status === 'pending') return '等待处理当前提醒'
+  if (state.status === 'done') return '已触发，不再重复'
+  if (state.status === 'waiting') return '等待恢复活跃后提醒'
+  if (state.status === 'unknown') return '暂时无法获取活跃记录'
+  if (state.next_at) {
+    const now = Date.now() / 1000
+    const stamp = dateInputValue(state.next_at)
+    const time = stamp.slice(0, 10) === dateInputValue(now).slice(0, 10) ? stamp.slice(11) : stamp.slice(5).replace('T', ' ')
+    const reason = state.status === 'outside' ? '不在生效时段' : state.snooze_until ? '稍后提醒' : '下次提醒'
+    const minutes = Math.ceil((state.next_at - now) / 60)
+    return `${reason} · ${time} · ${minutes > 0 ? `还有 ${minutes} 分钟` : '即将检查'}`
+  }
+  if (rule.mode !== 'interval') return '等待调度同步'
+  const count = Math.min(state.active_minutes, rule.interval_minutes)
+  return `${state.status === 'idle' ? '空闲暂停 · ' : ''}已累计活跃 ${count} 分钟 · 还剩 ${rule.interval_minutes - count} 分钟`
+}
+
+function historyResult(result) {
+  if (result.startsWith('snooze_')) return `推迟 ${result.slice(7)} 分钟`
+  return { ack: '已确认', dismiss: '已忽略', pending: '待处理', unconfirmed: '未确认' }[result]
+}
 
 export default function TimerSettings() {
   const [settings, setSettings] = useState({ enabled: true, rules: [] })
@@ -389,9 +434,9 @@ export default function TimerSettings() {
   const [testingId, setTestingId] = useState(null)
   const [editingId, setEditingId] = useState(null)
   const [form, setForm] = useState(() => createRule({ interval_minutes: 20 }))
-  const [draftHour, setDraftHour] = useState(9)
-  const [draftMinute, setDraftMinute] = useState(0)
-  const [logs, setLogs] = useState([])
+  const [draftTime, setDraftTime] = useState('09:00')
+  const [runtime, setRuntime] = useState({})
+  const [windowed, setWindowed] = useState(false)
   const [deleteId, setDeleteId] = useState(null)
   const latest = useRef(settings)
   const pending = useRef(null)
@@ -399,9 +444,8 @@ export default function TimerSettings() {
   const queue = useRef(Promise.resolve())
   const mounted = useRef(false)
   const testing = useRef(false)
-  const pushLog = (type, text) => {
-    if (!mounted.current) return
-    setLogs((old) => [{ id: newRuleId(), type, text: String(text), time: new Date().toLocaleTimeString() }, ...old].slice(0, 50))
+  const notify = (title) => {
+    if (mounted.current) feedbackQueue.add({ title, variant: 'danger' })
   }
   const persist = (snapshot) => {
     if (mounted.current) setSaving(true)
@@ -409,7 +453,7 @@ export default function TimerSettings() {
     const { enabled: _enabled, ...portable } = portableSettings(snapshot)
     const result = queue.current.catch(() => {}).then(() => plugin.config.set(portable))
     queue.current = result
-    void result.catch((e) => pushLog('err', `保存失败：${String(e)}`)).finally(() => {
+    void result.catch((error) => notify(`保存失败：${String(error)}`)).finally(() => {
       if (mounted.current && queue.current === result) setSaving(false)
     })
     return result
@@ -424,6 +468,21 @@ export default function TimerSettings() {
     }
   }, [])
   useEffect(() => {
+    let disposed = false
+    let timeout
+    async function refresh() {
+      try {
+        const snapshot = await plugin.storage.get('runtime')
+        if (!disposed) setRuntime(snapshot || {})
+      } catch {
+        if (!disposed) setRuntime(null)
+      }
+      if (!disposed) timeout = setTimeout(refresh, 5000)
+    }
+    void refresh()
+    return () => { disposed = true; clearTimeout(timeout) }
+  }, [])
+  useEffect(() => {
     let alive = true
     setLoading(true)
     setLoadError('')
@@ -433,7 +492,7 @@ export default function TimerSettings() {
       ensureBuiltinEyeRule(next)
       latest.current = next
       setSettings(next)
-    }).catch((e) => { if (alive) { setLoadError(`加载失败：${String(e)}`); pushLog('err', '加载失败') } }).finally(() => { if (alive) setLoading(false) })
+    }).catch((error) => { if (alive) setLoadError(`加载失败：${String(error)}`) }).finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [attempt])
   const patch = (mutator) => {
@@ -450,12 +509,12 @@ export default function TimerSettings() {
     }, 400)
   }
   const updateForm = (update) => setForm((old) => ({ ...old, ...update }))
-  const resetDraftTime = () => { setDraftHour(9); setDraftMinute(0) }
   const openCreate = () => {
-    if (latest.current.rules.length >= MAX_RULES) { pushLog('warn', `最多 ${MAX_RULES} 条提醒`); return }
+    if (latest.current.rules.length >= MAX_RULES) return notify(`最多 ${MAX_RULES} 条提醒`)
     setEditingId('__new__')
     setForm(createRule({ interval_minutes: 20 }))
-    resetDraftTime()
+    setDraftTime('09:00')
+    setWindowed(false)
     setDeleteId(null)
   }
   const openEdit = (rule) => {
@@ -463,25 +522,36 @@ export default function TimerSettings() {
     if (isEyeRule(next)) applyEyeFixed(next)
     setForm(next)
     setEditingId(rule.id)
-    resetDraftTime()
+    setDraftTime('09:00')
+    setWindowed(!!next.start_time && !!next.end_time)
     setDeleteId(null)
   }
-  const closeEditor = () => { setEditingId(null); resetDraftTime() }
+  const closeEditor = () => setEditingId(null)
   const addDailyTime = () => {
-    const hh = Math.round(clamp(draftHour, 0, 23)), mm = Math.round(clamp(draftMinute, 0, 59))
-    setDraftHour(hh); setDraftMinute(mm)
-    const time = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
-    if (form.daily_times.includes(time)) { pushLog('warn', '时间点已存在'); return }
-    if (form.daily_times.length >= MAX_DAILY_TIMES) { pushLog('warn', `最多 ${MAX_DAILY_TIMES} 个时间点`); return }
+    const time = normalizeHhmm(draftTime)
+    if (!time) return notify('请填写完整时间')
+    if (form.daily_times.includes(time)) return notify('时间点已存在')
+    if (form.daily_times.length >= MAX_DAILY_TIMES) return notify(`最多 ${MAX_DAILY_TIMES} 个时间点`)
     updateForm({ daily_times: [...form.daily_times, time].sort() })
   }
   const saveEditor = () => {
     const existing = latest.current.rules.find((r) => r.id === editingId)
     const eye = isEyeRule(existing)
-    if (!eye && form.mode === 'daily' && !form.daily_times.length) { pushLog('err', '请至少添加一个时间点'); return }
-    if (editingId === '__new__' && latest.current.rules.length >= MAX_RULES) { pushLog('warn', `最多 ${MAX_RULES} 条提醒`); return }
-    const rule = portableSettings({ rules: [{ ...form, id: existing?.id || form.id, enabled: existing ? existing.enabled : true, title: eye ? EYE_FIXED.title : form.title.trim() || '定时提醒', body: existing ? form.body.trim() : form.body.trim() || '该处理这件事了。', reset_on_rest: eye || (form.mode === 'interval' && form.reset_on_rest) }] }).rules[0]
+    if (form.mode === 'daily' && !form.daily_times.length) return notify('请至少添加一个时间点')
+    if (form.mode === 'once' && !(form.once_at > Date.now() / 1000)) return notify('请选择未来的提醒时间')
+    if (form.mode !== 'once' && windowed) {
+      if (!form.start_time || !form.end_time || form.start_time === form.end_time) return notify('请设置不同的开始和结束时间')
+      if (form.mode === 'daily' && form.daily_times.some(time => !inWindow(time, form.start_time, form.end_time))) return notify('定点时间需要在生效时段内')
+    }
+    if (creating && latest.current.rules.length >= MAX_RULES) return notify(`最多 ${MAX_RULES} 条提醒`)
+    const rule = portableSettings({ rules: [{ ...form,
+      id: existing?.id || form.id, enabled: existing ? existing.enabled : true,
+      title: eye ? EYE_FIXED.title : form.title.trim() || '定时提醒',
+      body: existing ? form.body.trim() : form.body.trim() || '该处理这件事了。',
+      start_time: windowed ? form.start_time : '', end_time: windowed ? form.end_time : '',
+    }] }).rules[0]
     if (eye) applyEyeFixed(rule)
+    if (!existing || scheduleKey(rule) !== scheduleKey(existing)) rule.started_at = Math.floor(Date.now() / 1000)
     patch((next) => {
       if (existing) next.rules = next.rules.map((r) => r.id === existing.id ? rule : r)
       else next.rules.unshift(rule)
@@ -490,7 +560,7 @@ export default function TimerSettings() {
   }
   const removeRule = (id) => {
     const rule = latest.current.rules.find((r) => r.id === id)
-    if (!rule || rule.builtin || isEyeRule(rule)) { pushLog('warn', '内置提醒不可删除'); return }
+    if (!rule || rule.builtin || isEyeRule(rule)) return notify('内置提醒不可删除')
     patch((next) => { next.rules = next.rules.filter((r) => r.id !== id) })
     setDeleteId(null)
   }
@@ -499,8 +569,8 @@ export default function TimerSettings() {
     return plugin.audio.play(rule.sound_path?.trim() || `${dir}/assets/notify.wav`, { volume: clamp(rule.sound_volume, 0, 1) })
   }
   const playPreview = async () => {
-    try { await playSound(form); pushLog('ok', '正在预览') }
-    catch (e) { pushLog('err', `预览失败：${String(e)}`) }
+    try { await playSound(form) }
+    catch (error) { notify(`预览失败：${String(error)}`) }
   }
   const pickSound = async () => {
     const editor = editingId
@@ -510,7 +580,7 @@ export default function TimerSettings() {
         // File dialogs are modal; only apply to the editor that initiated the request.
         setForm((old) => old.id === form.id && editor ? { ...old, sound_path: Array.isArray(path) ? path[0] : path } : old)
       }
-    } catch (e) { pushLog('err', `选择文件失败：${String(e)}`) }
+    } catch (error) { notify(`选择文件失败：${String(error)}`) }
   }
   const sendTest = async (rule) => {
     if (testing.current) return
@@ -518,7 +588,7 @@ export default function TimerSettings() {
     setTestingId(rule.id)
     try {
       if (rule.sound_enabled) {
-        try { await playSound(rule) } catch (e) { pushLog('warn', `测试提示音失败：${String(e)}`) }
+        try { await playSound(rule) } catch (error) { notify(`测试提示音失败：${String(error)}`) }
       }
       const locale = await getLocale()
       await plugin.events.publish({
@@ -529,23 +599,19 @@ export default function TimerSettings() {
           auto_hide_ms: rule.sticky ? 0 : rule.card_duration_sec * 1000, card_duration_sec: rule.card_duration_sec, accent_color: rule.accent_color },
         dedupeKey: `reminder.timer.preview:${rule.id}`,
       })
-      pushLog('ok', '已发送测试通知')
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-    } catch (e) { pushLog('err', `发送失败：${String(e)}`) }
+    } catch (error) { notify(`发送失败：${String(error)}`) }
     finally { testing.current = false; if (mounted.current) setTestingId(null) }
   }
   const rules = useMemo(() => [...settings.rules].sort(compareRules), [settings.rules])
   const creating = editingId === '__new__'
   const button = (text, onClick, options = {}) => h(Button, { size: 'sm', variant: 'secondary', onClick, ...options }, text)
-  const numberField = (value, onChange, min, max, label, options = {}) => h(NumberFieldRoot, {
-    variant: 'secondary',
-    className: `timer-num${options.className ? ` ${options.className}` : ''}`,
+  const numberField = (value, onChange, min, max, label) => h(NumberFieldRoot, {
+    className: 'timer-num',
     value,
     minValue: min,
     maxValue: max,
     step: 1,
     formatOptions: { useGrouping: false },
-    isDisabled: options.isDisabled,
     'aria-label': label,
     onChange: (next) => {
       if (!Number.isFinite(next)) return
@@ -574,82 +640,97 @@ export default function TimerSettings() {
       'aria-label': `删除时间点 ${time}`,
       onClick: () => updateForm({ daily_times: form.daily_times.filter((t) => t !== time) }),
     }, '×'))
-  const modeSegments = (eye) => h(ToggleButtonGroup, {
+  const modeSegments = () => h(ToggleButtonGroup, {
     size: 'sm',
     selectionMode: 'single',
     disallowEmptySelection: true,
-    selectedKeys: [eye ? 'interval' : form.mode],
-    isDisabled: eye,
+    selectedKeys: [form.mode],
     'aria-label': '提醒方式',
     onSelectionChange: (keys) => {
-      const next = keys instanceof Set ? [...keys][0] : Array.isArray(keys) ? keys[0] : keys
-      if (!eye && next != null) updateForm({ mode: String(next) })
+      const [next] = keys
+      if (next) updateForm({ mode: next })
     },
   },
-    h(ToggleButton, { id: 'interval', key: 'interval' }, '时间间隔'),
-    h(ToggleButton, { id: 'daily', key: 'daily' }, h(ToggleButtonGroupSeparator, { key: 'separator' }), '每日定点'))
+    h(ToggleButton, { id: 'interval' }, '活跃间隔'),
+    h(ToggleButton, { id: 'fixed' }, h(ToggleButtonGroupSeparator), '固定间隔'),
+    h(ToggleButton, { id: 'daily' }, h(ToggleButtonGroupSeparator), '每日定点'),
+    h(ToggleButton, { id: 'once' }, h(ToggleButtonGroupSeparator), '一次性'))
+  const timeField = (label, value, onChange) => h(Input, {
+    type: 'time', className: 'timer-clock', 'aria-label': label, value,
+    onChange: event => onChange(event.target.value),
+  })
   const renderEditor = () => {
-    const eye = isEyeRule(settings.rules.find((r) => r.id === editingId))
-    const intervalMode = eye || form.mode === 'interval'
+    const eye = isEyeRule(form)
+    const active = form.mode === 'interval'
+    const once = form.mode === 'once'
     return h('div', { className: 'timer-editor' },
       !eye ? h(SettingsCardRow, {
         key: 'title',
         title: '标题',
         stack: true,
-        control: h(Input, { variant: 'secondary', className: 'timer-input', value: form.title, placeholder: '例如：护眼提醒', 'aria-label': '标题', onChange: (e) => updateForm({ title: e.target.value }) }),
+        control: h(Input, { className: 'timer-input', value: form.title, placeholder: '例如：喝水提醒', 'aria-label': '标题', onChange: (event) => updateForm({ title: event.target.value }) }),
       }) : null,
       h(SettingsCardRow, {
         key: 'body',
         title: '正文',
         stack: true,
-        control: h(TextArea, { variant: 'secondary', className: 'timer-input', rows: 2, value: form.body, placeholder: '远眺一下，放松眼睛。', 'aria-label': '正文', onChange: (e) => updateForm({ body: e.target.value }) }),
+        control: h(TextArea, { className: 'timer-input', rows: 2, value: form.body, placeholder: '远眺一下，放松眼睛。', 'aria-label': '正文', onChange: (event) => updateForm({ body: event.target.value }) }),
       }),
-      h(SettingsCardRow, {
+      !eye ? h(SettingsCardRow, {
         key: 'mode',
         title: '提醒方式',
-        description: eye ? '护眼提醒固定使用时间间隔' : intervalMode ? '按间隔循环提醒，仅在有电脑操作时触发' : '每天到设定时间点提醒',
-        control: modeSegments(eye),
-      }),
-      intervalMode
-        ? h(React.Fragment, null,
-            h(SettingsCardRow, {
-              key: 'interval',
-              title: '提醒间隔',
-              description: '有电脑操作时每隔设定分钟数提醒一次',
-              control: h('div', { className: 'timer-control' },
-                numberField(form.interval_minutes, (v) => updateForm({ interval_minutes: v }), MIN_INTERVAL, MAX_INTERVAL, '间隔分钟'),
-                h('span', { className: 'timer-unit' }, '分钟')),
-            }),
-            h(SettingsCardRow, {
-              key: 'rest',
-              title: '休息后重置',
-              description: eye ? '护眼提醒固定开启：检测到真实休息后，从休息结束重新计时' : '检测到真实休息后，从休息结束重新计时',
-              control: switchControl(eye ? true : !!form.reset_on_rest, (v) => updateForm({ reset_on_rest: v }), '休息后重置', eye),
-            }))
-        : h(SettingsCardRow, {
-            key: 'daily',
-            title: '每日时间',
-            description: `每天到这些时间点提醒，最多 ${MAX_DAILY_TIMES} 个`,
-            stack: true,
-            control: h('div', { className: 'timer-times' },
-              h('div', { className: 'timer-chips' },
-                form.daily_times.length
-                  ? form.daily_times.map(timeChip)
-                  : h('span', { className: 'timer-unit' }, '尚未添加时间点')),
-              h('div', {
-                className: 'timer-time-add',
-                onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addDailyTime() } },
-              },
-                numberField(draftHour, setDraftHour, 0, 23, '小时', { className: 'timer-num--time' }),
-                h('span', { className: 'timer-unit' }, '时'),
-                numberField(draftMinute, setDraftMinute, 0, 59, '分钟', { className: 'timer-num--time' }),
-                h('span', { className: 'timer-unit' }, '分'),
-                button('添加', addDailyTime, { variant: 'secondary', isDisabled: form.daily_times.length >= MAX_DAILY_TIMES }))),
-          }),
+        control: modeSegments(),
+      }) : null,
+      active || form.mode === 'fixed' ? h(SettingsCardRow, {
+        title: active ? '活跃间隔' : '固定间隔',
+        description: active ? '只累计活跃分钟，空闲时暂停' : '按实际经过的时间计时，空闲时也会提醒',
+        control: h('div', { className: 'timer-control' },
+          numberField(form.interval_minutes, minutes => updateForm({ interval_minutes: minutes }), MIN_INTERVAL, MAX_INTERVAL, '间隔分钟'),
+          h('span', { className: 'timer-unit' }, '分钟')),
+      }) : null,
+      active ? h(SettingsCardRow, {
+        title: '休息后重置',
+        description: '连续空闲达到「久坐提醒」设置的休息时长后，清零已累计的分钟数',
+        control: switchControl(eye || form.reset_on_rest, checked => updateForm({ reset_on_rest: checked }), '休息后重置', eye),
+      }) : null,
+      once ? h(SettingsCardRow, {
+        title: '提醒时间', description: '仅提醒一次，错过时在下次启动后补发',
+        control: h(Input, { type: 'datetime-local', className: 'timer-once', 'aria-label': '提醒时间',
+          value: dateInputValue(form.once_at), min: dateInputValue(Date.now() / 1000 + 60),
+          onChange: event => updateForm({ once_at: Date.parse(event.target.value) / 1000 || 0 }),
+        }),
+      }) : null,
+      form.mode === 'daily' ? h(React.Fragment, null,
+        h(SettingsCardRow, {
+          title: '每日时间', description: `最多添加 ${MAX_DAILY_TIMES} 个时间点`,
+          control: h('div', { className: 'timer-control', onKeyDown: event => {
+            if (event.key === 'Enter' && event.target.tagName === 'INPUT') { event.preventDefault(); addDailyTime() }
+          } }, timeField('每日时间', draftTime, setDraftTime),
+          button('添加', addDailyTime, { isDisabled: !draftTime || form.daily_times.length >= MAX_DAILY_TIMES })),
+        }, form.daily_times.length ? h('div', { className: 'timer-chips' }, form.daily_times.map(timeChip)) : null),
+        h(SettingsCardRow, {
+          title: '回来后提醒', description: '空闲时暂缓，当天恢复活跃后合并补发一次',
+          control: switchControl(form.wait_active, checked => updateForm({ wait_active: checked }), '回来后提醒'),
+        })) : null,
+      !once ? h(React.Fragment, null,
+        h(SettingsCardRow, {
+          title: '仅工作日', description: '周一至周五，不含节假日调休规则',
+          control: switchControl(form.weekdays_only, checked => updateForm({ weekdays_only: checked }), '仅工作日'),
+        }),
+        h(SettingsCardRow, {
+          title: '限定时段', description: windowed ? '含开始时间，不含结束时间；跨夜按开始日计算' : '默认全天生效',
+          control: switchControl(windowed, checked => {
+            setWindowed(checked)
+            if (checked && !form.start_time) updateForm({ start_time: '09:00', end_time: '18:00' })
+          }, '限定时段'),
+        }, windowed ? h('div', { className: 'timer-control' },
+          timeField('开始时间', form.start_time, value => updateForm({ start_time: value })),
+          h('span', { className: 'timer-unit' }, '至'),
+          timeField('结束时间', form.end_time, value => updateForm({ end_time: value }))) : null)) : null,
       h(SettingsCardRow, {
         key: 'sticky',
         title: '卡片常驻',
-        description: '开启后提醒卡不会自动收起，需要手动关闭',
+        description: '手动处理前保留卡片，同一条提醒不重复弹出',
         control: switchControl(!!form.sticky, (v) => updateForm({ sticky: v }), '卡片常驻'),
       }),
       !form.sticky ? h(SettingsCardRow, {
@@ -696,7 +777,7 @@ export default function TimerSettings() {
         description: '默认使用插件内置提示音，支持 wav / mp3 / ogg / flac',
         stack: true,
         control: h('div', { className: 'timer-audio' },
-          h(Input, { variant: 'secondary', className: 'timer-audio__input', readOnly: true, value: form.sound_path || '使用默认提示音', 'aria-label': '提示音文件' }),
+          h(Input, { className: 'timer-audio__input', readOnly: true, value: form.sound_path || '使用默认提示音', 'aria-label': '提示音文件' }),
           button(form.sound_path ? '更换' : '选择', pickSound, { variant: 'secondary' }),
           form.sound_path ? button('恢复默认', () => updateForm({ sound_path: '' }), { variant: 'tertiary' }) : null,
           button('预览', playPreview, { variant: 'tertiary' })),
@@ -706,7 +787,9 @@ export default function TimerSettings() {
         button(creating ? '创建' : '保存', saveEditor, { variant: 'primary' })))
   }
   const deleteRule = deleteId ? settings.rules.find((r) => r.id === deleteId) : null
+  const history = runtime?.__history || []
   return h('div', { className: 'timer-settings', 'aria-busy': loading },
+    h(Toast.Provider, { placement: 'top', queue: feedbackQueue }),
     h('div', { className: 'timer-settings__head' },
       h('div', { className: 'timer-settings__heading-row' },
         h('h2', { className: 'timer-settings__heading' }, '提醒列表'),
@@ -733,30 +816,39 @@ export default function TimerSettings() {
               h('h3', { className: 'timer-rule__title' }, rule.title || '定时提醒'),
               !editing ? h(React.Fragment, null,
                 tag(meta.schedule.label, meta.schedule.kind === 'daily' ? 'warning' : 'default'),
+                rule.weekdays_only ? tag('周一至周五') : null,
+                rule.start_time ? tag(`${rule.start_time}–${rule.end_time}`) : null,
                 tag(meta.stay),
                 meta.restReset ? tag('休息重置', 'success') : null) : null),
             h('div', { className: 'timer-rule__actions' },
               editing ? button('收起', closeEditor, { variant: 'tertiary' }) : h(React.Fragment, null,
-                button(testingId === rule.id ? '发送中…' : '测试', () => void sendTest(rule), { variant: 'secondary', isDisabled: !!testingId || creating }),
+                button(testingId === rule.id ? '发送中…' : '测试', () => void sendTest(rule), { variant: 'tertiary', isDisabled: !!testingId || creating }),
                 button('编辑', () => openEdit(rule), { variant: 'tertiary', isDisabled: creating }),
                 !rule.builtin && !isEyeRule(rule) ? button('删除', () => setDeleteId(rule.id), { variant: 'danger-soft', isDisabled: creating }) : null),
-              switchControl(!!rule.enabled, (v) => patch((next) => { const target = next.rules.find((r) => r.id === rule.id); if (target) target.enabled = v }), `启用 ${rule.title || '定时提醒'}`, editing || creating))),
-          h(CardContent, { className: 'timer-rule__content' },
-            editing ? renderEditor() : rule.enabled && rule.body ? h('p', { className: 'timer-rule__body' }, rule.body) : null))
+              switchControl(!!rule.enabled, checked => {
+                if (checked && rule.mode === 'once' && rule.once_at <= Date.now() / 1000) return notify('请先编辑提醒，选择未来的时间')
+                patch(next => {
+                  const target = next.rules.find(item => item.id === rule.id)
+                  target.enabled = checked
+                  if (checked) target.started_at = Math.floor(Date.now() / 1000)
+                })
+              }, `启用 ${rule.title || '定时提醒'}`, editing || creating))),
+          editing || rule.enabled ? h(CardContent, { className: 'timer-rule__content' },
+            editing ? renderEditor() : h(React.Fragment, null,
+              rule.body ? h('p', { className: 'timer-rule__body' }, rule.body) : null,
+              h('p', { className: 'timer-rule__status' }, runtime ? ruleStatus(rule, runtime[rule.id]) : '暂时无法读取运行状态'))) : null)
       })),
     h(SettingsCard, {
-      title: '运行日志',
-      description: '记录测试发送、预览与保存错误，仅保留本次打开设置页后的最近 50 条。',
+      title: '提醒历史',
+      description: '仅保留最近 50 条正式提醒，测试通知不计入历史。',
     }, h('div', { className: 'timer-logs' },
-      logs.length ? h('div', { className: 'timer-logs__bar' },
-        h('span', { className: 'timer-logs__title' }, `共 ${logs.length} 条`),
-        button('清空', () => setLogs([]), { variant: 'tertiary' })) : null,
       h('div', { className: 'timer-log-list', role: 'log' },
-        logs.length
-          ? logs.map((entry) => h('div', { key: entry.id, className: `timer-log-item is-${entry.type}` },
-              h('span', { className: 'timer-log-time' }, entry.time),
-              h('span', { className: 'timer-log-text' }, entry.text)))
-          : h('span', { className: 'timer-log-empty' }, '暂无日志')))),
+        history.length
+          ? history.map(entry => h('div', { key: entry.id, className: 'timer-log-item' },
+              h('span', { className: 'timer-log-time' }, dateInputValue(entry.at).slice(5).replace('T', ' ')),
+              h('span', { className: 'timer-log-text' }, entry.title),
+              h('span', { className: 'timer-unit' }, historyResult(entry.result))))
+          : h('span', { className: 'timer-log-empty' }, runtime ? '暂无提醒记录' : '暂时无法读取提醒历史')))),
     h(AlertDialogBackdrop, {
       isOpen: !!deleteRule,
       onOpenChange: (open) => { if (!open) setDeleteId(null) },
