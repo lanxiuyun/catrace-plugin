@@ -307,13 +307,13 @@ function defaultBody(locale) {
   return isZh(locale) ? '该处理这件事了。' : "It's time for this reminder."
 }
 
-function actionLabel(locale, id) {
-  const map = {
-    zh: { ack: '知道了', snooze_5: '5 分钟后', skip: '跳过' },
-    en: { ack: 'Got it', snooze_5: 'Snooze 5m', skip: 'Skip' },
-  }
-  const table = isZh(locale) ? map.zh : map.en
-  return table[id] || id
+function reminderActions(locale) {
+  const chinese = isZh(locale)
+  return [
+    ...[1, 5, 10, 15, 30].map(minutes => ({ id: `snooze_${minutes}`, label: chinese ? `${minutes} 分钟后` : `In ${minutes} min` })),
+    { id: 'ack', label: chinese ? '知道了' : 'Got it' },
+    { id: 'dismiss', label: chinese ? '忽略' : 'Dismiss' },
+  ]
 }
 
 async function getLocale() {
@@ -524,9 +524,10 @@ export default function TimerSettings() {
       await plugin.events.publish({
         eventType: 'reminder.timer.due', kind: 'timer', level: 'info',
         title: rule.title.trim() || defaultTitle(locale), body: rule.body.trim() || defaultBody(locale), sticky: !!rule.sticky,
-        actions: ['ack', 'snooze_5', 'skip'].map((id) => ({ id, label: actionLabel(locale, id) })),
-        payload: { rule_id: rule.id, mode: normalizeMode(rule.mode), sticky: !!rule.sticky, auto_hide_ms: rule.sticky ? 0 : clamp(rule.card_duration_sec || DEFAULT_CARD_SEC, MIN_CARD_SEC, MAX_CARD_SEC) * 1000, card_duration_sec: clamp(rule.card_duration_sec || DEFAULT_CARD_SEC, MIN_CARD_SEC, MAX_CARD_SEC), accent_color: normalizeAccentColor(rule.accent_color) },
-        dedupeKey: `reminder.timer.due:${rule.id}`,
+        actions: reminderActions(locale),
+        payload: { rule_id: rule.id, preview: true, locale, mode: rule.mode, sticky: !!rule.sticky,
+          auto_hide_ms: rule.sticky ? 0 : rule.card_duration_sec * 1000, card_duration_sec: rule.card_duration_sec, accent_color: rule.accent_color },
+        dedupeKey: `reminder.timer.preview:${rule.id}`,
       })
       pushLog('ok', '已发送测试通知')
       await new Promise((resolve) => setTimeout(resolve, 1000))

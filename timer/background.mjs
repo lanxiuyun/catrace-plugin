@@ -13,10 +13,7 @@ const MAX_CARD_SEC = 600
 const DEFAULT_CARD_SEC = 8
 const RUNTIME_KEY = 'runtime'
 
-/** @type {Map<string, number>} ruleId -> snooze-until epoch ms */
-const snoozeUntil = new Map()
-/** @type {Map<string, number>} ruleId -> last-sent epoch ms (1s debounce) */
-const lastSent = new Map()
+const SNOOZE_MINUTES = [1, 5, 10, 15, 30]
 
 function nowTs() {
   return Math.floor(Date.now() / 1000)
@@ -30,7 +27,6 @@ function localDateParts(d = new Date()) {
   return {
     date: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
     hhmm: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
-    ts: Math.floor(d.getTime() / 1000),
   }
 }
 
@@ -54,15 +50,6 @@ function normalizeDailyTimes(times) {
   }
   out.sort()
   return out
-}
-
-function normalizeMode(mode) {
-  if (mode === 'daily') return 'daily'
-  return 'interval'
-}
-
-function wantsResetOnRest(r) {
-  return !!(r && r.reset_on_rest)
 }
 
 function isValidHexColor(s) {
@@ -103,7 +90,7 @@ function ensureBuiltinEyeRule(settings) {
   if (!Array.isArray(settings.rules)) settings.rules = []
   if (settings.rules.some((r) => r.builtin === 'eye' || r.id === BUILTIN_EYE_ID)) {
     const eye = settings.rules.find((r) => r.id === BUILTIN_EYE_ID)
-    if (eye && !eye.builtin) eye.builtin = 'eye'
+    if (eye) Object.assign(eye, { builtin: 'eye', mode: 'interval', reset_on_rest: true })
     return
   }
   settings.rules.unshift(builtinEyeRule())
@@ -123,13 +110,19 @@ function sanitizeSettings(raw) {
       enabled: r.enabled !== false,
       title: (r && r.title) || '',
       body: (r && r.body) || '',
-      mode: normalizeMode(r && r.mode),
+      mode: ['fixed', 'daily', 'once'].includes(r.mode) ? r.mode : 'interval',
+      started_at: Number(r.started_at) || 0,
+      once_at: Number(r.once_at) || 0,
+      weekdays_only: !!r.weekdays_only,
+      start_time: normalizeHhmm(r.start_time),
+      end_time: normalizeHhmm(r.end_time),
+      wait_active: !!r.wait_active,
       interval_minutes: clamp(
         Number(r && r.interval_minutes) || 60,
         MIN_INTERVAL,
         MAX_INTERVAL,
       ),
-      reset_on_rest: wantsResetOnRest(r),
+      reset_on_rest: !!r.reset_on_rest,
       sticky: !!(r && r.sticky),
       card_duration_sec: clamp(
         Number(r && r.card_duration_sec) || DEFAULT_CARD_SEC,
@@ -143,7 +136,7 @@ function sanitizeSettings(raw) {
       accent_color: normalizeAccentColor(r && r.accent_color),
       sound_enabled: !!(r && r.sound_enabled),
       sound_path: (r && r.sound_path) || '',
-      sound_volume: clamp(Number(r && r.sound_volume) || 0.8, 0, 1),
+      sound_volume: clamp(Number(r.sound_volume ?? 0.8), 0, 1),
     }
   })
   ensureBuiltinEyeRule(s)
@@ -186,13 +179,13 @@ function defaultBody(locale) {
   return isZh(locale) ? '该处理这件事了。' : "It's time for this reminder."
 }
 
-function actionLabel(locale, id) {
-  const map = {
-    zh: { ack: '知道了', snooze_5: '5 分钟后', skip: '跳过' },
-    en: { ack: 'Got it', snooze_5: 'Snooze 5m', skip: 'Skip' },
-  }
-  const table = isZh(locale) ? map.zh : map.en
-  return table[id] || id
+function reminderActions(locale) {
+  const chinese = isZh(locale)
+  return [
+    ...SNOOZE_MINUTES.map(minutes => ({ id: `snooze_${minutes}`, label: chinese ? `${minutes} 分钟后` : `In ${minutes} min` })),
+    { id: 'ack', label: chinese ? '知道了' : 'Got it' },
+    { id: 'dismiss', label: chinese ? '忽略' : 'Dismiss' },
+  ]
 }
 
 function ruleTitle(rule, locale) {
@@ -205,29 +198,6 @@ function ruleBody(rule, locale) {
   return b || defaultBody(locale)
 }
 
-function isSnoozed(ruleId) {
-  const until = snoozeUntil.get(ruleId)
-  return until != null && until > Date.now()
-}
-
-function canSend(ruleId) {
-  const last = lastSent.get(ruleId)
-  return last == null || Date.now() - last >= 1000
-}
-
-function markSent(ruleId) {
-  lastSent.set(ruleId, Date.now())
-}
-
-function clearSnooze(ruleId) {
-  snoozeUntil.delete(ruleId)
-}
-
-function snooze(ruleId, minutes) {
-  const m = clamp(Number(minutes) || 5, 1, MAX_INTERVAL)
-  snoozeUntil.set(ruleId, Date.now() + m * 60_000)
-}
-
 async function loadConfig() {
   const raw = await plugin.config.get()
   return sanitizeSettings(raw || { enabled: true, rules: [] })
@@ -238,24 +208,43 @@ async function loadRuntime() {
   return raw && typeof raw === 'object' ? raw : {}
 }
 
-function applyRuntime(settings, runtime) {
-  for (const rule of settings.rules) {
-    const st = runtime[rule.id]
-    if (!st) continue
-    if (st.last_fired_at != null) rule.last_fired_at = Number(st.last_fired_at)
-    if (Array.isArray(st.last_daily_keys)) rule.last_daily_keys = [...st.last_daily_keys]
+function allowed(rule, date) {
+  if (rule.mode === 'once') return true
+  const { hhmm } = localDateParts(date)
+  const { start_time: start, end_time: end } = rule
+  let day = date.getDay()
+  if (start && end) {
+    if (start < end && (hhmm < start || hhmm >= end)) return false
+    if (start > end && hhmm < start && hhmm >= end) return false
+    if (start > end && hhmm < end) day = (day + 6) % 7
   }
+  return !rule.weekdays_only || (day >= 1 && day <= 5)
 }
 
-async function saveRuntime(settings) {
-  const runtime = {}
-  for (const rule of settings.rules) {
-    runtime[rule.id] = {
-      last_fired_at: rule.last_fired_at ?? null,
-      last_daily_keys: rule.last_daily_keys || [],
+function nextOpening(rule, from) {
+  const date = new Date(from * 1000)
+  if (allowed(rule, date)) return from
+  const [hour, minute] = (rule.start_time || '00:00').split(':').map(Number)
+  date.setHours(hour, minute, 0, 0)
+  for (let days = 0; days <= 7; days++, date.setDate(date.getDate() + 1)) {
+    if (date.getTime() / 1000 > from && allowed(rule, date)) return date.getTime() / 1000
+  }
+  return null
+}
+
+function nextDaily(rule, state, from) {
+  const date = new Date(from * 1000)
+  for (let days = 0; days <= 7; days++, date.setDate(date.getDate() + 1)) {
+    for (const time of rule.daily_times) {
+      const [hour, minute] = time.split(':').map(Number)
+      date.setHours(hour, minute, 0, 0)
+      const stamp = date.getTime() / 1000
+      if (stamp < from || !allowed(rule, date)) continue
+      const parts = localDateParts(date)
+      if (parts.hhmm === time && !state.last_daily_keys.includes(todayKey(parts.date, time))) return stamp
     }
   }
-  await plugin.storage.set(RUNTIME_KEY, runtime)
+  return null
 }
 
 async function getLocale() {
@@ -274,36 +263,23 @@ async function getLocale() {
   return 'zh-CN'
 }
 
-async function publishDue(rule, locale) {
-  const mode = rule.mode === 'daily' ? 'daily' : 'interval'
+async function publishDue(rule, silent = false) {
+  const locale = await getLocale()
   const sticky = !!rule.sticky
   const cardSec = clamp(Number(rule.card_duration_sec) || DEFAULT_CARD_SEC, MIN_CARD_SEC, MAX_CARD_SEC)
 
-  if (rule.sound_enabled) {
-    try {
-      const pluginDir = await plugin.path.getPluginDir()
-      const soundPath = (rule.sound_path || '').trim() || `${pluginDir}/assets/notify.wav`
-      await plugin.audio.play(soundPath, { volume: clamp(Number(rule.sound_volume) || 0.8, 0, 1) })
-    } catch (e) {
-      await plugin.log.warn('timer audio play failed', { ruleId: rule.id, error: String(e) })
-    }
-  }
-
-  await plugin.events.publish({
+  const event = await plugin.events.publish({
     eventType: 'reminder.timer.due',
     kind: 'timer',
     title: ruleTitle(rule, locale),
     body: ruleBody(rule, locale),
     level: 'info',
     sticky,
-    actions: [
-      { id: 'ack', label: actionLabel(locale, 'ack') },
-      { id: 'snooze_5', label: actionLabel(locale, 'snooze_5') },
-      { id: 'skip', label: actionLabel(locale, 'skip') },
-    ],
+    actions: reminderActions(locale),
     payload: {
       rule_id: rule.id,
-      mode,
+      mode: rule.mode,
+      locale,
       sticky,
       auto_hide_ms: sticky ? 0 : cardSec * 1000,
       card_duration_sec: cardSec,
@@ -311,209 +287,243 @@ async function publishDue(rule, locale) {
     },
     dedupeKey: `reminder.timer.due:${rule.id}`,
   })
+  if (!silent && rule.sound_enabled && rule.sound_volume > 0) {
+    try {
+      const pluginDir = await plugin.path.getPluginDir()
+      const soundPath = (rule.sound_path || '').trim() || `${pluginDir}/assets/notify.wav`
+      await plugin.audio.play(soundPath, { volume: rule.sound_volume })
+    } catch (error) {
+      await plugin.log.warn('timer audio play failed', { ruleId: rule.id, error: String(error) })
+    }
+  }
+  return event.id
 }
+
+function initialState(rule, previous, now) {
+  const start = rule.started_at || now
+  return {
+    mode: rule.mode, started_at: rule.started_at || 0,
+    last_daily_keys: previous?.last_daily_keys || rule.last_daily_keys,
+    last_fired_at: null, active_minutes: 0, cursor: start,
+    next_at: rule.mode === 'fixed' ? nextOpening(rule, start + rule.interval_minutes * 60) : null,
+  }
+}
+
+async function readActivity(rules, runtime, minute) {
+  const intervals = rules.filter(rule => rule.mode === 'interval' && !runtime[rule.id].snooze_until && runtime[rule.id].status !== 'pending')
+  if (!intervals.length && !rules.some(rule => rule.wait_active || rule.mode === 'interval')) return {}
+  const first = Math.min(minute, ...intervals.map(rule => runtime[rule.id].cursor))
+  const from = Math.max(minute - 30 * 86400, Math.min(first + 1, minute))
+  const [snapshot, records, rest] = await Promise.allSettled([
+    plugin.activity.get(),
+    plugin.activity.getRecords({ from, to: minute + 1 }),
+    intervals.some(rule => rule.reset_on_rest) ? plugin.activity.getLastRealRest() : null,
+  ])
+  const last = records.value?.at(-1)
+  return {
+    active: snapshot.value?.active || (last?.timestamp === minute && last.active),
+    rows: records.value, rest: rest.value, restFailed: rest.status === 'rejected',
+  }
+}
+
+function isDue(rule, state, now, activity) {
+  const minute = now - now % 60
+  const date = new Date(now * 1000)
+  const inside = allowed(rule, date)
+  state.status = inside ? 'scheduled' : 'outside'
+  if (state.snooze_until) {
+    state.next_at = nextOpening(rule, Math.max(now, state.snooze_until))
+    if (!inside || state.snooze_until > now) return false
+    if ((rule.mode !== 'interval' && !rule.wait_active) || activity.active) return true
+    state.status = 'waiting'
+    return false
+  }
+  if (rule.mode === 'once') {
+    state.next_at = state.last_fired_at ? null : rule.once_at
+    if (state.last_fired_at) state.status = 'done'
+    return !!state.next_at && now >= state.next_at
+  }
+  if (rule.mode === 'fixed') {
+    if (!inside && state.next_at <= now) state.next_at = nextOpening(rule, now)
+    return inside && now >= state.next_at
+  }
+  if (rule.mode === 'daily') {
+    const midnight = date.setHours(0, 0, 0, 0) / 1000
+    const first = Math.max(midnight, rule.started_at || 0)
+    if (!state.next_at || state.next_at < midnight) {
+      const from = rule.wait_active && (state.next_at || rule.started_at) ? first - first % 60 : minute
+      state.next_at = nextDaily(rule, state, from)
+    }
+    if (state.next_at < minute && (!rule.wait_active || !inside)) state.next_at = nextDaily(rule, state, minute)
+    if (!inside || !state.next_at || state.next_at > now) return false
+    if (!rule.wait_active || activity.active) return true
+    state.status = 'waiting'
+    return false
+  }
+
+  state.next_at = inside ? null : nextOpening(rule, now)
+  if (!activity.rows || (rule.reset_on_rest && activity.restFailed)) {
+    state.status = 'unknown'
+    return false
+  }
+  if (rule.reset_on_rest && activity.rest > state.cursor) {
+    state.active_minutes = 0
+    state.cursor = activity.rest
+  }
+  for (const row of activity.rows) {
+    if (row.timestamp <= state.cursor) continue
+    if (row.active && allowed(rule, new Date((row.timestamp - 1) * 1000))) state.active_minutes++
+    state.cursor = row.timestamp
+  }
+  if (!inside) return false
+  state.status = activity.active ? 'active' : 'idle'
+  return activity.active && state.active_minutes >= rule.interval_minutes
+}
+
+function advance(rule, state, now) {
+  state.last_fired_at = now
+  state.snooze_until = null
+  state.active_minutes = 0
+  state.cursor = now
+  state.next_at = null
+  state.status = 'scheduled'
+  if (rule.mode === 'fixed') state.next_at = nextOpening(rule, now + rule.interval_minutes * 60)
+  if (rule.mode === 'once') state.status = 'done'
+  if (rule.mode === 'daily') {
+    const { date, hhmm } = localDateParts(new Date(now * 1000))
+    const keys = rule.daily_times.filter(time => time <= hhmm).map(time => todayKey(date, time))
+    state.last_daily_keys = pruneDailyKeys([...new Set([...state.last_daily_keys, ...keys])], date)
+    state.next_at = nextDaily(rule, state, now + 1)
+  }
+}
+
+const visibleSticky = new Set()
+let firstTick = true
 
 async function onMinuteTick() {
   const settings = await loadConfig()
   if (!settings.enabled) return
-
-  const runtime = await loadRuntime()
-  applyRuntime(settings, runtime)
-
-  let activity = { active: false }
-  try {
-    activity = await plugin.activity.get()
-  } catch (e) {
-    await plugin.log.warn('plugin.activity.get failed', { error: String(e) })
+  const now = nowTs()
+  const rules = settings.rules.filter(rule => rule.enabled)
+  const previous = await loadRuntime()
+  const before = JSON.stringify(previous)
+  const runtime = { __history: previous.__history || [] }
+  for (const rule of rules) {
+    const old = previous[rule.id]
+    runtime[rule.id] = old?.mode === rule.mode && old.started_at === (rule.started_at || 0)
+      ? old : initialState(rule, old, now)
   }
-
-  const { date, hhmm, ts } = localDateParts()
-  const locale = await getLocale()
-  let dirty = false
-
-  for (const rule of settings.rules) {
-    if (!rule.enabled) continue
-    if (isSnoozed(rule.id) || !canSend(rule.id)) continue
-    const snoozeAt = snoozeUntil.get(rule.id)
-    const snoozeDue = snoozeAt != null && snoozeAt <= Date.now()
-
-    if (rule.mode === 'interval') {
-      if (!activity.active) continue
-      const interval = clamp(rule.interval_minutes, MIN_INTERVAL, MAX_INTERVAL)
-      let overdue = false
-      if (snoozeDue) {
-        snoozeUntil.delete(rule.id)
-        overdue = true
-      } else if (rule.last_fired_at == null) {
-        // First anchor without fire — avoid burst on enable.
-        rule.last_fired_at = ts
-        dirty = true
-      } else {
-        let startTs = Number(rule.last_fired_at) || 0
-        if (rule.reset_on_rest) {
-          let lastRest = null
-          try {
-            lastRest = await plugin.activity.getLastRealRest()
-          } catch (e) {
-            await plugin.log.warn('plugin.activity.getLastRealRest failed', {
-              ruleId: rule.id,
-              error: String(e),
-            })
-          }
-          const restTs = lastRest != null ? Number(lastRest) : NaN
-          if (Number.isFinite(restTs) && restTs > startTs) {
-            startTs = restTs
-            rule.last_fired_at = restTs
-            dirty = true
-          }
-        }
-        overdue = ts - startTs >= interval * 60
-      }
-      if (overdue) {
-        markSent(rule.id)
-        rule.last_fired_at = ts
-        dirty = true
-        try {
-          await publishDue(rule, locale)
-        } catch (e) {
-          await plugin.log.error('publish due failed', { ruleId: rule.id, error: String(e) })
-        }
-      }
-    } else {
-      const times = normalizeDailyTimes(rule.daily_times)
-      if (snoozeDue) {
-        snoozeUntil.delete(rule.id)
-      } else {
-        if (!times.includes(hhmm)) continue
-        const key = todayKey(date, hhmm)
-        if ((rule.last_daily_keys || []).includes(key)) continue
-        rule.last_daily_keys = pruneDailyKeys([...(rule.last_daily_keys || []), key], date)
-      }
-      markSent(rule.id)
-      dirty = true
-      try {
-        await publishDue(rule, locale)
-      } catch (e) {
-        await plugin.log.error('publish due failed', { ruleId: rule.id, error: String(e) })
-      }
-    }
+  for (const [id, old] of Object.entries(previous)) {
+    if (!old.open_id || runtime[id] === old) continue
+    visibleSticky.delete(old.open_id)
+    await plugin.events.close(old.open_id).catch(() => {})
+    const entry = runtime.__history.find(item => item.id === old.open_id)
+    if (entry) entry.result = 'unconfirmed'
   }
-
-  if (dirty) {
+  const activity = await readActivity(rules, runtime, now - now % 60)
+  for (const rule of rules) {
+    const state = runtime[rule.id]
     try {
-      await saveRuntime(settings)
-    } catch (e) {
-      await plugin.log.error('save runtime failed', { error: String(e) })
+      if (state.open_id && state.sticky) {
+        if (!visibleSticky.has(state.open_id) && allowed(rule, new Date())) {
+          const entry = runtime.__history.find(item => item.id === state.open_id)
+          state.open_id = await publishDue(rule, true)
+          if (entry) entry.id = state.open_id
+          visibleSticky.add(state.open_id)
+          state.status = 'pending'
+        }
+        continue
+      }
+      if (firstTick && state.open_id) {
+        const entry = runtime.__history.find(item => item.id === state.open_id)
+        if (entry) entry.result = 'unconfirmed'
+      }
+      if (!isDue(rule, state, now, activity)) continue
+      const id = await publishDue(rule)
+      const previousEntry = runtime.__history.find(item => item.id === state.open_id)
+      if (previousEntry) previousEntry.result = 'unconfirmed'
+      advance(rule, state, now)
+      state.open_id = id
+      state.sticky = rule.sticky
+      if (rule.sticky) {
+        visibleSticky.add(id)
+        state.status = 'pending'
+      }
+      runtime.__history.unshift({ id, title: rule.title || '定时提醒', at: now, result: 'pending' })
+      runtime.__history = runtime.__history.slice(0, 50)
+    } catch (error) {
+      state.status = 'error'
+      await plugin.log.error('publish due failed', { ruleId: rule.id, error: String(error) })
     }
   }
+  if (JSON.stringify(runtime) !== before) await plugin.storage.set(RUNTIME_KEY, runtime)
+  firstTick = false
+  return runtime
+}
+
+async function dismissCard(key) {
+  const signal = await plugin.events.publish({
+    eventType: 'reminder.timer.due', kind: 'timer', title: '', payload: { dismiss: true }, dedupeKey: key,
+  })
+  await plugin.events.close(signal.id)
 }
 
 async function handleResolved(detail) {
-  if (!detail || detail.kind !== 'timer') return
-  const actionId = detail.actionId || ''
-  const payload = detail.payload || {}
-  const ruleId = payload.rule_id || payload.ruleId
-  if (!ruleId) return
-
-  if (detail.resolutionKind === 'dismissed' && !actionId) {
-    await applySkip(ruleId)
-    return
+  if (detail?.kind !== 'timer' || !detail.payload?.rule_id) return
+  const { payload, actionId, resolutionKind, eventId } = detail
+  const ruleId = payload.rule_id
+  const snooze = SNOOZE_MINUTES.find(minutes => actionId === `snooze_${minutes}`)
+  const result = resolutionKind === 'dismissed' || resolutionKind === 'expired' ? 'unconfirmed' : actionId
+  if (!snooze && !['ack', 'dismiss', 'skip', 'unconfirmed'].includes(result)) return
+  const runtime = payload.preview ? null : await loadRuntime()
+  const state = runtime?.[ruleId]
+  if (!payload.preview && (!state || state.open_id !== eventId)) return
+  if (payload.sticky && (snooze || actionId === 'ack' || actionId === 'skip')) {
+    const key = payload.preview ? `reminder.timer.preview:${ruleId}` : `reminder.timer.due:${ruleId}`
+    await dismissCard(key).catch(error => plugin.log.warn('dismiss failed', { error: String(error) }))
   }
-
-  if (detail.resolutionKind !== 'action' && !actionId) return
-
-  let handled = false
-  if (actionId === 'ack') {
-    await applyAck(ruleId)
-    handled = true
-  } else if (actionId === 'snooze_5') {
-    clearSnooze(ruleId)
-    snooze(ruleId, 5)
-    handled = true
-  } else if (actionId === 'skip') {
-    await applySkip(ruleId)
-    handled = true
+  if (payload.preview) return
+  visibleSticky.delete(eventId)
+  state.open_id = null
+  const entry = runtime.__history.find(item => item.id === eventId)
+  if (entry) entry.result = result === 'skip' ? 'dismiss' : result
+  const rule = (await loadConfig()).rules.find(item => item.id === ruleId && item.enabled)
+  if (rule && state.started_at === (rule.started_at || 0)) {
+    const now = nowTs()
+    state.status = rule.mode === 'once' ? 'done' : 'scheduled'
+    if (snooze) {
+      state.snooze_until = now + snooze * 60
+      state.next_at = nextOpening(rule, state.snooze_until)
+      state.status = 'snoozed'
+    } else if (result === 'ack' && ['interval', 'fixed'].includes(rule.mode)) {
+      advance(rule, state, now)
+    } else if (rule.mode === 'fixed' && state.next_at <= now) {
+      const step = rule.interval_minutes * 60
+      const missed = Math.floor((now - state.next_at) / step) + 1
+      state.next_at = nextOpening(rule, state.next_at + missed * step)
+    } else if (rule.mode === 'daily' && state.sticky) {
+      state.next_at = nextDaily(rule, state, now + 1)
+    }
   }
-
-  if (handled && await isStickyCard(payload, ruleId)) {
-    await dismissCard(ruleId)
-  }
+  await plugin.storage.set(RUNTIME_KEY, runtime)
+  return runtime
 }
 
-async function isStickyCard(payload, ruleId) {
-  if (payload && typeof payload.sticky === 'boolean') return payload.sticky
-  try {
-    const raw = await plugin.config.get()
-    const rules = raw && Array.isArray(raw.rules) ? raw.rules : []
-    const rule = rules.find((r) => r && r.id === ruleId)
-    return !!(rule && rule.sticky)
-  } catch {
-    return false
-  }
-}
-
-async function dismissCard(ruleId) {
-  await plugin.events.publish({
-    eventType: 'reminder.timer.due',
-    kind: 'timer',
-    title: '',
-    body: '',
-    payload: { rule_id: ruleId, dismiss: true },
-    dedupeKey: `reminder.timer.due:${ruleId}`,
+let timer
+let queue = Promise.resolve()
+function enqueue(task) {
+  queue = queue.then(task).catch(error => console.error('[timer]', error)).then(runtime => {
+    if (!runtime && task !== onMinuteTick) return
+    const now = Date.now()
+    let deadline = Math.floor((now - 2000) / 60000) * 60000 + 62000
+    for (const state of Object.values(runtime || {})) {
+      if (state.next_at * 1000 > now && state.status !== 'pending') deadline = Math.min(deadline, state.next_at * 1000)
+    }
+    clearTimeout(timer)
+    timer = setTimeout(() => enqueue(onMinuteTick), deadline - now)
   })
 }
 
-async function applyAck(ruleId) {
-  clearSnooze(ruleId)
-  const settings = await loadConfig()
-  const runtime = await loadRuntime()
-  applyRuntime(settings, runtime)
-  const rule = settings.rules.find((r) => r.id === ruleId)
-  if (!rule) return
-  if (rule.mode === 'interval') {
-    rule.last_fired_at = nowTs()
-    await saveRuntime(settings)
-  }
-}
-
-async function applySkip(ruleId) {
-  clearSnooze(ruleId)
-  const settings = await loadConfig()
-  const runtime = await loadRuntime()
-  applyRuntime(settings, runtime)
-  const rule = settings.rules.find((r) => r.id === ruleId)
-  if (!rule) return
-  const { date, hhmm, ts } = localDateParts()
-  if (rule.mode === 'interval') {
-    rule.last_fired_at = ts
-  } else {
-    const key = todayKey(date, hhmm)
-    if (!(rule.last_daily_keys || []).includes(key)) {
-      rule.last_daily_keys = pruneDailyKeys([...(rule.last_daily_keys || []), key], date)
-    }
-  }
-  await saveRuntime(settings)
-}
-
-function msUntilNextMinute() {
-  const now = Date.now()
-  return 60_000 - (now % 60_000) + 50
-}
-
-function scheduleMinuteLoop() {
-  const run = () => {
-    onMinuteTick().catch((e) => console.error('[timer] tick failed', e))
-  }
-  setTimeout(() => {
-    run()
-    setInterval(run, 60_000)
-  }, msUntilNextMinute())
-}
-
-window.addEventListener('catrace:plugin-event-resolved', (ev) => {
-  const detail = ev && ev.detail
-  handleResolved(detail).catch((e) => console.error('[timer] resolve handler failed', e))
-})
-
+window.addEventListener('catrace:plugin-event-resolved', event => enqueue(() => handleResolved(event.detail)))
 await plugin.log.info('timer background loaded')
-scheduleMinuteLoop()
+timer = setTimeout(() => enqueue(onMinuteTick), 0)
