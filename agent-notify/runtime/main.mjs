@@ -3,11 +3,13 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { AGENTS, installAgent, isAgentPresent, isInstalled, uninstallAgent } from './hooks.mjs'
-import { focusExternalWindow } from './focus-windows.mjs'
+import { focusExternalWindow as focusWindows } from './focus-windows.mjs'
+import { focusExternalWindowMacos } from './focus-macos.mjs'
+import { focusExternalWindowLinux } from './focus-linux.mjs'
 import { publishTestCard } from './preview-cards.mjs'
 import { DEFAULT_MODE, DEDUP_MS, EVENT_BODY, PERM_WAIT_MS, HTTP_PORT } from './constants.mjs'
 import { cacheKey, cardBody, cardTitle, createTitleCache, normalizeHookData } from './hook-data.mjs'
-import { createPidChainCache } from './pid-chain.mjs'
+import { createPidChainCache, createOpencodeChainResolver } from './pid-chain.mjs'
 import { createPermissionStore, elicitationQuestions } from './permission.mjs'
 import { normalizeSoundConfig } from './sound.mjs'
 import { createPiHandler } from './pi-webhook.mjs'
@@ -50,9 +52,17 @@ const PORT = HTTP_PORT
 const TITLE_CACHE_PATH = path.join(__dirname, 'cache', 'session-titles.json')
 
 const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
+
+async function focusExternalWindow(pids, title = '') {
+  if (process.platform === 'win32') return focusWindows(pids, title)
+  if (process.platform === 'darwin') return focusExternalWindowMacos(pids, title)
+  if (process.platform === 'linux') return focusExternalWindowLinux(pids, title)
+  return { ok: false, category: 'none', restored: 0, candidates: 0, inputPids: Array.isArray(pids) ? pids : [] }
+}
 const log = (message, data, level = 'info') => send({ v: 1, op: 'log', level, message, data })
 const { loadTitleCache, deriveSessionTitle } = createTitleCache({ cachePath: TITLE_CACHE_PATH, log })
 const { ensurePidChain } = createPidChainCache()
+const { ensureOpencodeChain } = createOpencodeChainResolver()
 
 let config = {
   enabled: true,
@@ -274,6 +284,22 @@ async function handleState(payload, normalized = null) {
       log('pid chain capture error', { sessionId, error: String(error) }, 'warn')
     }
   }
+  // OpenCode 插件运行在 serve 进程（父进程已退出），没有 hookPpid。
+  // 从进程快照识别窗口所在的 TUI 进程并爬祖先链，供「前往会话」定位窗口。
+  if (data.agentId === 'opencode' && sessionId && sessionId !== 'unknown') {
+    const key = cacheKey(data.agentId, sessionId)
+    try {
+      const chain = await ensureOpencodeChain(key)
+      if (chain.length) {
+        data.pidChain = chain
+        log('opencode TUI chain captured', { sessionId, chain })
+      } else {
+        log('opencode TUI chain capture failed', { sessionId }, 'warn')
+      }
+    } catch (error) {
+      log('opencode TUI chain capture error', { sessionId, error: String(error) }, 'warn')
+    }
+  }
   if (event === 'UserPromptSubmit' && sessionId && sessionId !== 'unknown') {
     permissions.timeoutSessionPerms(sessionId)
     if (stickyEntries.has(sessionId)) {
@@ -369,9 +395,10 @@ function startHttp() {
     if (req.method === 'GET' && url === '/focus') {
       const rawPids = requestUrl.searchParams.get('pids') || ''
       const pids = rawPids.split(',').map((pid) => Number(pid))
-      log('focus http request', { pids }, 'info')
+      const title = requestUrl.searchParams.get('title') || ''
+      log('focus http request', { pids, hasTitle: !!title }, 'info')
       try {
-        const result = await focusExternalWindow(pids)
+        const result = await focusExternalWindow(pids, title)
         log('focus result', result, result.ok ? 'info' : 'warn')
         cors(res, 200, JSON.stringify(result))
       } catch (error) {

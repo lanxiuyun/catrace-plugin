@@ -38,6 +38,16 @@ test('builds app-first focus script that skips hidden overlays', () => {
   assert.match(script, /CodexComputerUseSwiftOverlay/)
   assert.match(script, /WS_EX_TRANSPARENT/)
   assert.match(script, /ok = \$restored -gt 0/)
+  assert.match(script, /SelectionItemPattern/)
+  assert.match(script, /UIAutomationClient/)
+})
+
+test('encodes the session title into the focus script for tab selection', () => {
+  const script = buildWindowsFocusScript([123], 'OC | 测试会话')
+  const encoded = Buffer.from('OC | 测试会话', 'utf8').toString('base64')
+  assert.ok(script.includes(encoded))
+  assert.match(script, /FromBase64String/)
+  assert.match(script, /IndexOf\(\$focusTitle/)
 })
 
 test('parses the final PowerShell JSON result', () => {

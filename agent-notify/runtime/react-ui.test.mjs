@@ -290,7 +290,7 @@ test('Agent React Toast opens Pi web sessions, rejects unsafe links and focuses 
   const terminal={sessionId:'pi:terminal',pidChain:[42,36]}
   tree=render(terminal,33456)
   click(button(tree,'前往会话'));await flush()
-  assert.deepEqual(focused,['http://127.0.0.1:33456/focus?pids=42%2C36'])
+  assert.deepEqual(focused,['http://127.0.0.1:33456/focus?pids=42%2C36&title=Pi%20%C2%B7%20%E6%B5%8B%E8%AF%95%E4%BC%9A%E8%AF%9D'])
   assert.equal(closed,2)
   tree=render(terminal,'33456@other.example')
   click(button(tree,'前往会话'));await flush()

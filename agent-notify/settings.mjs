@@ -31,7 +31,7 @@ const EVENTS = [
   ['PostToolUse', '工具调用完成'], ['PostToolUseFailure', '工具调用失败'], ['Stop', '任务完成'],
   ['StopFailure', '任务出错 / 异常'], ['Notification', '等待交互'], ['PermissionRequest', '权限请求'],
 ]
-const NAMES = { claude:'Claude Code', zcode:'ZCode', codex:'Codex', gemini:'Gemini CLI', kimi:'Kimi', pi:'Pi' }
+const NAMES = { claude:'Claude Code', zcode:'ZCode', codex:'Codex', gemini:'Gemini CLI', kimi:'Kimi', pi:'Pi', opencode:'OpenCode' }
 const DEFAULTS = {
   showDebug:false, debugView:'off', debugExpanded:false, autoHideSeconds:8,
   eventModes:{ SessionStart:'auto', UserPromptSubmit:'auto', PreToolUse:'off', PostToolUse:'off', PostToolUseFailure:'off', Stop:'sticky', StopFailure:'sticky', Notification:'sticky', PermissionRequest:'sticky' },
@@ -218,6 +218,7 @@ export default function AgentNotifySettings() {
     setBusy(agent.id)
     const installing = !agent.installed
     const isPi = agent.id === 'pi'
+    const isOpenCode = agent.id === 'opencode'
     try {
       if (isPi && installing) await installPiHook(operation.signal)
       else await requestSidecar(installing ? 'install' : 'uninstall',{agent:agent.id})
@@ -227,6 +228,7 @@ export default function AgentNotifySettings() {
       const updated = rows.find(a => a.id === agent.id)
       if (!updated || updated.installed !== installing) notify('未能确认 Hook 配置已更新',true)
       else if (isPi) notify(installing ? 'Pi Hook 已配置，请重启 Pi 或 pi-web 生效' : 'Pi Hook 已卸载，请在 Pi 中执行 /webhook reload')
+      else if (isOpenCode) notify(installing ? 'OpenCode 插件已写入，请重启 OpenCode 生效' : 'OpenCode 插件已卸载，请重启 OpenCode 生效')
       else notify(installing ? 'Hook 已安装' : 'Hook 已卸载')
     } catch (error) { if (!operation.signal.aborted) notify(errorText(error),true) }
     finally { hookOperation.current = null; if (!operation.signal.aborted && alive.current) setBusy('') }
@@ -263,7 +265,7 @@ export default function AgentNotifySettings() {
       ...detected.map(agent => row(NAMES[agent.id] || agent.id,
         h(Button,{size:'sm',variant:agent.installed ? 'danger-soft' : 'secondary',isDisabled:!!busy,onClick:() => void toggle(agent)},
           busy === agent.id ? (agent.installed ? '正在卸载…' : '正在安装…') : agent.installed ? '卸载 Hook' : '安装 Hook'),
-        agent.id === 'pi' ? (agent.installed ? '已配置 · Webhook 仅用于状态提醒' : '通过 Webhook 接收 Pi / pi-web 状态提醒') : undefined)),
+        agent.id === 'pi' ? (agent.installed ? '已配置 · Webhook 仅用于状态提醒' : '通过 Webhook 接收 Pi / pi-web 状态提醒') : agent.id === 'opencode' ? (agent.installed ? '已配置 · 重启 OpenCode 生效' : '写入 OpenCode 插件，重启后生效') : undefined)),
       !detected.length && ready && !sidecarStale ? h('p',{className:'section-note'},'未检测到 AI Agent。请先安装对应 Agent 并初始化其配置目录。') : null,
       undetected.length ? row('未检测到',h('div',{className:'preview-row'},...undetected.map(a => h('span',{key:a.id,className:'agent-undetected',title:'未检测到配置目录，无法写入 hook'},NAMES[a.id] || a.id)))) : null,
     ]),
