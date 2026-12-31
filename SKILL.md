@@ -32,6 +32,7 @@ description: >
 - settings 根不重复宿主提供的页面边距。卡片标题、说明与背景交给共享组件；仅保留必要的业务局部样式。
 - Blob 模块必须自包含，不能 bare import 包或相对 import 兄弟文件；需要拆分源码时先构建单文件 ESM，再交付清单入口。
 - Card 导出 `default` / `Card` / `card`；设置面板导出 `default` / `Settings` / `settings`。Card props 为 `event`、`isHovered`、`remainingMs`、`totalMs`；动作通过 `onClose()` / `onAction(actionId)` 回调。
+- 关闭按钮与自动消失倒计时圆环可直接用宿主注入的 `__CATRACE_TOAST_UI__.ToastCloseButton`：`ToastCloseButton({ onClose, countdown, isHovered, countdownKey })`。`countdown` 在非 sticky 卡片上传 `!event.sticky`；`countdownKey` 传 `${event.id}-${event.revision}`，`event.revision` 递增时圆环重置。宿主已提供 `--toast-auto-hide-ms` 变量和 hover 暂停，插件不要另起倒计时时钟；需要最新版宿主，缺失该注入时显式报错。
 - `manifest.json` 只声明实际存在的入口；目录名等于 `manifest.id`，id 使用 `[a-z0-9-]+`，清单必须是严格 JSON。清单 `events` 覆盖插件发布的 type / kind；保留 kind：`rest`、`agent`、`permission`、`update`、`rest-timer`、`sdk`。宿主不执行 npm install，发布包必须包含运行所需文件且不能依赖仓库外本地路径。
 - 插件修改时更新 `manifest.version` 为当天 `YY.M.D`（不补零），同日多次发布增加第四段；React UI 清单标记 `uiFramework: "react"`。
 - 通过 `plugin.events.publish/close` 发布 / 关闭事件；设置面板监听 `catrace:plugin-config-changed` 时按 `detail.pluginId` 过滤，并在刷新外部配置时保留未保存草稿。background 收到 `catrace:plugin-event-resolved` 时处理 `actionId`、`resolutionKind` 与 payload。插件事件与存储按插件身份隔离，不能通过消息自报其他 pluginId。
