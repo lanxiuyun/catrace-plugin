@@ -405,7 +405,7 @@ function ruleStatus(rule, state) {
   if (state.status === 'error') return '发送失败，将重试'
   if (state.status === 'pending') return '等待处理当前提醒'
   if (state.status === 'done') return '已触发，不再重复'
-  if (state.status === 'waiting') return '等待恢复活跃后提醒'
+  if (state.status === 'waiting') return '等待回来后提醒'
   if (state.status === 'unknown') return '暂时无法获取活跃记录'
   if (state.next_at) {
     const now = Date.now() / 1000
@@ -709,7 +709,7 @@ export default function TimerSettings() {
           button('添加', addDailyTime, { isDisabled: !draftTime || form.daily_times.length >= MAX_DAILY_TIMES })),
         }, form.daily_times.length ? h('div', { className: 'timer-chips' }, form.daily_times.map(timeChip)) : null),
         h(SettingsCardRow, {
-          title: '回来后提醒', description: '空闲时暂缓，当天恢复活跃后合并补发一次',
+          title: '回来后提醒', description: '离开电脑时暂缓，当天回来后合并补发一次',
           control: switchControl(form.wait_active, checked => updateForm({ wait_active: checked }), '回来后提醒'),
         })) : null,
       !once ? h(React.Fragment, null,

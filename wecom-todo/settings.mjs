@@ -510,7 +510,7 @@ function renderTutorial() {
                 h('li', null, ...[h('strong', null, 'cliPath：'), '如果 wecom-cli 不在系统 PATH 中，可以填写 wecom-cli.cmd 的完整路径。']),
                 h('li', null, ...[h('strong', null, 'pollIntervalSec：'), `轮询间隔，默认 ${DEFAULT_POLL_SEC} 秒，最短 ${MIN_POLL_SEC} 秒。`]),
                 h('li', null, ...[h('strong', null, 'cardDurationSec：'), 'Toast 停留秒数，默认 12 秒；设为 0 则常驻不自动消失。']),
-                h('li', null, ...[h('strong', null, 'onlyWhenActive：'), '只在电脑处于活跃状态时弹窗，离开/锁屏期间不打扰。']),
+                h('li', null, ...[h('strong', null, 'onlyWhenActive：'), '只在正在使用电脑时弹窗，离开/锁屏期间不打扰。']),
                 h('li', null, ...[h('strong', null, 'preserveOriginalTitle：'), '首次同步时把原始标题包进正文，方便后续修改后仍能回看原标题。']),
             ]),
         ]),
