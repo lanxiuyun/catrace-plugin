@@ -71,13 +71,6 @@ GitHub 上有新通知（PR、Issue、@我、评论）时，弹卡片提醒你�
 - 在设置里填一个 GitHub 的访问令牌（token），可调轮询间隔、卡片停留秒数、只活跃时提醒等。
 - 需要本机装 Node.js。
 
-### 🐧 LINUX DO 通知（linuxdo-notify）
-LinuxDO 论坛（linux.do）有新的回复 / @我 / 点赞时，弹卡片提醒。
-
-- 和 GitHub 通知同类玩法：轮询、活跃时才弹、卡片停留秒数可调。
-- 在设置里填 LinuxDO 的 cookie（登录态），不保存到别人的机器上，只存在本机配置。
-- 需要本机装 Node.js。
-
 ### 📋 PasteDrop 剪贴板存图（pastedrop）
 在**桌面**或**资源管理器**里按 `Ctrl+V`，剪贴板里是图片就直接存成文件，不用再开画图 / 另存为。思路源自独立工具 [PasteDrop](https://github.com/lanxiuyun/PasteDrop)，本插件用 PowerShell 钩子实现，不附带 Python 源码。
 
