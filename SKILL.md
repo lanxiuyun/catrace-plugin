@@ -44,7 +44,8 @@ description: >
 - 宿主会把任意一次 `active=true` 当成**整分钟**活跃，因此阈值和聚合必须在插件内部完成：先累计有效使用时长、次数或状态持续时间，达到产品定义的阈值后再上报；不要一次触摸、一帧画面或单个事件就报 `true`。例如手机侧先统计本分钟累计使用达到阈值，再调用一次 `observe`。
 - `active=false` 只表示这一分钟捕获到了设备数据但没有正向证据；没有采到数据就不要调用。同一分钟同一来源重复上报是单调的，先报过 `true` 后再报 `false` 不会改回休息。
 - `at` 是 unix 秒，可省略；宿主按分钟末对齐，只接受最近 3 分钟。迟到上报只修历史记录，不会补发或撤销提醒。sidecar 使用 `{"op":"activity.observe","source":"phone","active":true}`。
-- 实时快照的当前分钟活跃秒数读 `plugin.activity.get().activeSeconds`；`count` 是兼容别名。不要直接写宿主 `records`。
+- 实时快照的当前分钟活跃秒数读 `plugin.activity.getMinute().activeSeconds`（旧 `get()` 是它的兼容别名）；`count` 是兼容别名。不要直接写宿主 `records`。
+- 「仅在使用电脑时提醒 / 仅在使用电脑时推送 / 回来后提醒」这类此刻门控用 `plugin.activity.getNow()`，sidecar 用 `{"v":1,"op":"activity.get_now","requestId":"…"}`；不要用分钟融合结果 `getMinute()` 代替。兼容旧宿主时先判断 `typeof plugin.activity.getNow === 'function'`，否则退回 `get()`；sidecar 首次调用 `activity.get_now` 失败后在本进程内退回 `activity.get`（兼容别名）。分钟记录、久坐统计与按活跃分钟累计仍只用 `getMinute()` / `activity.get_minute`。
 
 ## 验证与交付
 

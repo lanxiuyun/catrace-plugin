@@ -544,7 +544,7 @@ export default function GithubNotifySettings() {
         }, h(SwitchRoot, {
             size: 'sm',
             isSelected: state.onlyWhenActive,
-            'aria-label': '仅在用户活跃时推送',
+            'aria-label': '仅在使用电脑时推送',
             onChange: value => ((v) => {
                 updateState({
                     onlyWhenActive: !!v
@@ -553,7 +553,7 @@ export default function GithubNotifySettings() {
             })(value)
         }, h(SwitchContent, null, h(SwitchControl, null, h(SwitchThumb)), h('span', {
             className: 'gh-switch-label'
-        }, '仅在用户活跃时推送'))), h('div', {
+        }, '仅在使用电脑时推送'))), h('div', {
             className: 'gh-actions'
         }, h(Button, {
             size: 'sm',

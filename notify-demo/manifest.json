@@ -1,9 +1,9 @@
 {
   "id": "notify-demo",
   "name": "间隔通知 Demo",
-  "version": "26.11.9",
+  "version": "27.1.2",
   "uiFramework": "react",
-  "description": "按间隔自动 Toast，可选仅活跃时通知",
+  "description": "按间隔自动 Toast，可选仅在使用电脑时通知",
   "main": "ui.mjs",
   "background": "background.mjs",
   "settings": "settings.mjs",

@@ -68,6 +68,9 @@ let pollInFlight = null
 let timer = null
 let hostActivityActive = null
 let hostActivityAt = 0
+let activityOp = 'activity.get_now'
+const pendingHostCalls = new Map()
+let hostCallSeq = 0
 
 const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
 const log = (message, data, level = 'info') => {
@@ -91,6 +94,58 @@ function respond(requestId, ok, result, error) {
   if (ok) message.result = result ?? null
   else message.error = error || 'request failed'
   send(message)
+}
+
+/** Call a host-side capability op and await its op:"response" (2.5s timeout). */
+function callHost(op, extra = {}) {
+  const requestId = `${pluginId}-host-${++hostCallSeq}`
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingHostCalls.delete(requestId)
+      reject(new Error(`host ${op} timeout`))
+    }, 2500)
+    pendingHostCalls.set(requestId, { resolve, reject, timer })
+    send({ v: 1, op, requestId, ...extra })
+  })
+}
+
+function handleHostResponse(message) {
+  const pending = message.requestId && pendingHostCalls.get(message.requestId)
+  if (!pending) return
+  pendingHostCalls.delete(message.requestId)
+  clearTimeout(pending.timer)
+  if (message.ok) pending.resolve(message.result ?? null)
+  else pending.reject(new Error(message.error || 'host request failed'))
+}
+
+/** 此刻是否在电脑前：侧车自己向宿主查询，不依赖设置页转发。 */
+async function tickHostActivity() {
+  try {
+    let snapshot
+    try {
+      snapshot = await callHost(activityOp)
+    } catch (error) {
+      if (activityOp !== 'activity.get_now') throw error
+      // 旧宿主不认识 activity.get_now：退回分钟级兼容 op，本进程内不再探测
+      activityOp = 'activity.get'
+      log('activity.get_now unavailable, falling back to activity.get', { error: String(error) }, 'warn')
+      snapshot = await callHost(activityOp)
+    }
+    hostActivityActive = !!(snapshot && snapshot.active)
+    hostActivityAt = Date.now()
+  } catch (error) {
+    log('activity read failed', { error: String(error) }, 'warn')
+  }
+}
+
+const ACTIVITY_POLL_MS = 5_000
+let activityTimer = null
+
+function scheduleHostActivity() {
+  if (activityTimer) return
+  void tickHostActivity()
+  activityTimer = setInterval(() => { void tickHostActivity() }, ACTIVITY_POLL_MS)
+  activityTimer.unref?.()
 }
 
 function clampInt(value, min, max, fallback) {
@@ -772,6 +827,7 @@ log('wecom-todo sidecar ready', { pluginId, pid: process.pid, seeded, seenCount:
 setTimeout(() => {
   pollOnce().catch(() => {})
   schedule()
+  scheduleHostActivity()
 }, 800).unref?.()
 
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
@@ -779,6 +835,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   try {
     message = JSON.parse(line)
   } catch {
+    return
+  }
+  if (message.op === 'response') {
+    handleHostResponse(message)
     return
   }
   if (message.op === 'shutdown') {

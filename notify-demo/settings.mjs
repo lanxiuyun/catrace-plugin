@@ -107,10 +107,10 @@ export default function NotifyDemoSettings() {
   }
   return h('div', { className: 'notify-demo-settings' }, h('section', { className: 'card', 'aria-busy': loading },
     h('h2', null, '间隔通知'),
-    h('p', null, '按设定毫秒数自动 Toast。可只在电脑活跃时发送。正文可用 {count} 表示序号。'),
+    h('p', null, '按设定毫秒数自动 Toast。可只在正在使用电脑时发送。正文可用 {count} 表示序号。'),
     error ? h('p', { className: 'error', role: 'alert' }, error) : null,
     h('label', { className: 'field' }, '间隔（毫秒）', h('input', { type: 'number', min: MIN_INTERVAL_MS, max: MAX_INTERVAL_MS, step: 1, value: config.intervalMs, disabled: loading, onChange: (e) => update({ intervalMs: clamp(e.target.value) }) }), h('span', { className: 'meta' }, `范围 ${MIN_INTERVAL_MS}–${MAX_INTERVAL_MS} 毫秒`)),
-    h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: config.onlyWhenActive, disabled: loading, onChange: (e) => update({ onlyWhenActive: e.target.checked }) }), '仅活跃时通知', h('span', { className: 'meta' }, config.onlyWhenActive ? '休息/锁屏时不弹' : '始终按间隔弹')),
+    h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: config.onlyWhenActive, disabled: loading, onChange: (e) => update({ onlyWhenActive: e.target.checked }) }), '仅在使用电脑时通知', h('span', { className: 'meta' }, config.onlyWhenActive ? '离开/锁屏时不弹' : '始终按间隔弹')),
     h('label', { className: 'field' }, '标题', h('input', { value: config.title, disabled: loading, onChange: (e) => update({ title: e.target.value }) })),
     h('label', { className: 'field' }, '正文', h('textarea', { rows: 2, value: config.body, disabled: loading, onChange: (e) => update({ body: e.target.value }) })),
     h('div', { className: 'row' }, h('button', { type: 'button', disabled: loading || testing, onClick: sendNow }, testing ? '发送中…' : '立即发送'), saving ? h('span', { className: 'meta', role: 'status' }, '保存中…') : null, sent.count > 0 ? h('span', { className: 'meta' }, `本页已发 ${sent.count} 条 · 上次 ${sent.at}`) : null),

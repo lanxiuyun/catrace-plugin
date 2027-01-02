@@ -73,6 +73,7 @@ let pollInFlight = null
 let timer = null
 let hostActivityActive = null
 let hostActivityAt = 0
+let activityOp = 'activity.get_now'
 
 const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
 const log = (message, data, level = 'info') =>
@@ -458,11 +459,20 @@ function mayPublishNow() {
 async function tickActivity() {
   let active = false
   try {
-    const snapshot = await callHost('activity.get')
+    let snapshot
+    try {
+      snapshot = await callHost(activityOp)
+    } catch (error) {
+      if (activityOp !== 'activity.get_now') throw error
+      // 旧宿主不认识 activity.get_now：退回分钟级兼容 op，本进程内不再探测
+      activityOp = 'activity.get'
+      log('activity.get_now unavailable, falling back to activity.get', { error: String(error) }, 'warn')
+      snapshot = await callHost(activityOp)
+    }
     active = !!(snapshot && snapshot.active)
   } catch (error) {
-    // fail-open: host without activity.get (older host) behaves like before
-    log('activity.get failed', { error: String(error) }, 'warn')
+    // fail-open: host without activity RPC (older host) behaves like before
+    log('activity read failed', { error: String(error) }, 'warn')
     return
   }
   hostActivityActive = active

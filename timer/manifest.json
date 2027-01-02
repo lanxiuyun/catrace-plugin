@@ -1,7 +1,7 @@
 {
   "id": "timer",
   "name": "定时提醒",
-  "version": "26.12.21",
+  "version": "27.1.2",
   "uiFramework": "react",
   "description": "按活跃时长、固定间隔或指定时间提醒，支持工作日和生效时段",
   "main": "ui.mjs",
