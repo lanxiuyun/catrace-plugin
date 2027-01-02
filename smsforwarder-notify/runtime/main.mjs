@@ -185,7 +185,7 @@ function handleHostResponse(message) {
 }
 
 /**
- * Generic host capability call (activity.get / clipboard.write_text /
+ * Generic host capability call (activity.get_now / activity.get / clipboard.write_text /
  * config.get / config.set). Resolves null on timeout / error (fail-soft,
  * same semantics as storageGet).
  */
@@ -209,10 +209,16 @@ function hostCall(op, extra = {}) {
 const ACTIVITY_KEY = 'activitySnapshot'
 const ACTIVITY_POLL_MS = 5000
 let activityTimer = null
+let activityOp = 'activity.get_now'
 
 async function refreshActivitySnapshot() {
   try {
-    const snap = await hostCall('activity.get')
+    let snap = await hostCall(activityOp)
+    if (!snap && activityOp !== 'activity.get') {
+      // 旧宿主不认识 activity.get_now：退回分钟级兼容 op，本进程内不再探测
+      activityOp = 'activity.get'
+      snap = await hostCall(activityOp)
+    }
     if (!snap || typeof snap !== 'object') return
     await storageSet(ACTIVITY_KEY, { active: Boolean(snap.active), at: Date.now() })
   } catch {

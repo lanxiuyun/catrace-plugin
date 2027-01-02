@@ -8,7 +8,7 @@ const at = (time, day = 21) => new Date(`2026-12-${day}T${time}:00`).getTime() /
 
 async function harness(options, start = at('09:00')) {
   const rule = { enabled: true, id: 'water', mode: 'interval', interval_minutes: 2, ...options }
-  const env = { rule, now: start, events: [], rows: [], active: false, rest: null, closed: [], data: {} }
+  const env = { rule, now: start, events: [], rows: [], active: false, minuteActive: null, nowActive: null, rest: null, closed: [], data: {} }
   const plugin = {
     config: { get: async () => ({ enabled: true, rules: [{ id: '__builtin_eye__', enabled: false }, rule] }) },
     storage: {
@@ -17,6 +17,8 @@ async function harness(options, start = at('09:00')) {
     },
     activity: {
       get: async () => ({ active: env.active }),
+      getMinute: async () => ({ active: env.minuteActive ?? env.active }),
+      getNow: async () => ({ active: env.nowActive ?? env.active }),
       getLastRealRest: async () => env.rest,
       getRecords: async ({ from, to }) => env.rows.filter(row => row.timestamp >= from && row.timestamp < to),
     },
@@ -122,6 +124,18 @@ test('daily return reminders coalesce missed times and do not repeat on restart'
   await env.tick(at('09:27'))
   assert.equal(env.sent().length, 1)
   assert.equal(env.data.runtime.water.next_at, at('09:10', 22))
+})
+
+test('return reminders wait for current activity, not a minute that had active seconds earlier', async () => {
+  const env = await harness({ mode: 'daily', daily_times: ['09:10'], wait_active: true })
+  env.minuteActive = true
+  env.nowActive = false
+  await env.tick(at('09:10'))
+  assert.equal(env.sent().length, 0)
+  assert.equal(env.data.runtime.water.status, 'waiting')
+  env.nowActive = true
+  await env.tick(at('09:11'))
+  assert.equal(env.sent().length, 1)
 })
 
 test('return reminders recover today after sleep, never carry yesterday into the morning', async () => {

@@ -45,10 +45,13 @@ async function loadConfig() {
 
 async function isActive() {
   try {
-    const activity = await plugin.activity.get()
+    // 此刻是否在电脑前：优先 getNow，旧宿主没有该接口时退回分钟级 get
+    const activity = await (typeof plugin.activity.getNow === 'function'
+      ? plugin.activity.getNow()
+      : plugin.activity.get())
     return !!(activity && activity.active)
   } catch (e) {
-    await plugin.log.warn('plugin.activity.get failed', { error: String(e) })
+    await plugin.log.warn('plugin.activity read failed', { error: String(e) })
     return false
   }
 }

@@ -314,14 +314,25 @@ async function readActivity(rules, runtime, minute) {
   if (!intervals.length && !rules.some(rule => rule.wait_active || rule.mode === 'interval')) return {}
   const first = Math.min(minute, ...intervals.map(rule => runtime[rule.id].cursor))
   const from = Math.max(minute - 30 * 86400, Math.min(first + 1, minute))
-  const [snapshot, records, rest] = await Promise.allSettled([
-    plugin.activity.get(),
+  // 活跃间隔按已结算活跃分钟累计（getMinute）；「回来后提醒」等此刻门控用 getNow。
+  // 旧宿主没有新接口时退回 activity.get（分钟口径），保持可用。
+  const minuteActivity = typeof plugin.activity.getMinute === 'function'
+    ? plugin.activity.getMinute()
+    : plugin.activity.get()
+  const nowActivity = typeof plugin.activity.getNow === 'function'
+    ? plugin.activity.getNow()
+    : plugin.activity.get()
+  const [snapshot, nowSnapshot, records, rest] = await Promise.allSettled([
+    minuteActivity,
+    nowActivity,
     plugin.activity.getRecords({ from, to: minute + 1 }),
     intervals.some(rule => rule.reset_on_rest) ? plugin.activity.getLastRealRest() : null,
   ])
   const last = records.value?.at(-1)
+  const active = snapshot.value?.active || (last?.timestamp === minute && last.active)
   return {
-    active: snapshot.value?.active || (last?.timestamp === minute && last.active),
+    active,
+    activeNow: nowSnapshot.status === 'fulfilled' ? !!(nowSnapshot.value && nowSnapshot.value.active) : !!active,
     rows: records.value, rest: rest.value, restFailed: rest.status === 'rejected',
   }
 }
@@ -334,7 +345,7 @@ function isDue(rule, state, now, activity) {
   if (state.snooze_until) {
     state.next_at = nextOpening(rule, Math.max(now, state.snooze_until))
     if (!inside || state.snooze_until > now) return false
-    if ((rule.mode !== 'interval' && !rule.wait_active) || activity.active) return true
+    if ((rule.mode !== 'interval' && !rule.wait_active) || activity.activeNow) return true
     state.status = 'waiting'
     return false
   }
@@ -356,7 +367,7 @@ function isDue(rule, state, now, activity) {
     }
     if (state.next_at < minute && (!rule.wait_active || !inside)) state.next_at = nextDaily(rule, state, minute)
     if (!inside || !state.next_at || state.next_at > now) return false
-    if (!rule.wait_active || activity.active) return true
+    if (!rule.wait_active || activity.activeNow) return true
     state.status = 'waiting'
     return false
   }
